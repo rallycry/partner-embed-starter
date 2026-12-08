@@ -1,0 +1,275 @@
+# Rally Cry Partner Embed Starter
+
+Integrate live Rally Cry tournament discovery, chromeless competition views (`?noLayout=1`), and zero-PII OIDC account linking into any external game launcher, venue client, campus portal, or tournament hub.
+
+This repository is a working host reference application wired to a live Rally Cry backend. Nothing in the competition or auth path is stubbed: discovery queries Rally Cry's Developer API, each competition opens a live embedded Rally Cry page in an `<iframe>`, and sign-in runs a real OpenID Connect + PKCE (`S256`) handshake.
+
+## Quickstart in 60 seconds
+
+1. Install dependencies:
+
+   ```bash
+   bun install
+   ```
+
+2. Run the guided onboarding script:
+
+   ```bash
+   bun run quickstart
+   ```
+
+   The quickstart wizard walks through pasting an `rc_connect_...` setup code (or picking **Rally Cry Dev** / **Local Rally Cry** and entering a Developer API key), verifies your key against `/developer/v1/me`, optionally opens the Rally Cry pages in your browser, saves `.env.local`, boots the app, and launches your browser already connected.
+
+   Pass `--reconfigure` to replace saved `.env.local` settings, or `--no-open` to skip opening browser tabs.
+
+3. Try the three core flows once the starter opens:
+   - **Browse and open a competition**: select any tournament card in your native discovery grid to load the chromeless Rally Cry embed.
+   - **Theme it live**: open the **Inspector** drawer (top right) and switch presets or colors to restyle the iframe over `postMessage` without reloading.
+   - **Link an account with zero PII**: click **Sign in with Partner SSO** to test Tier-1 opaque `sub` linking (`{"sub":"partner_usr_01"}`) and inspect the signed RS256 ID token.
+
+### What is real vs. what stands in for your app
+
+| Component | Role in this starter | When integrating into your app |
+| --- | --- | --- |
+| Browser shell (`src/App.tsx`, `CompetitionDiscovery.tsx`) | Reference UI showing custom tournament filtering, embed container, and live integration inspector | Your own client UI, navigation, and competition browser |
+| Backend proxy (`server/index.ts`, `server/rallycryClient.ts`) | Keeps your `rck_...` API key off the client, registers allowed origins/OIDC, and proxies `/developer/v1/*` | Your backend API calling Rally Cry's Developer API |
+| Built-in OIDC provider (`server/oidc.ts` at `/partner-oauth`) | Simulates your identity provider with 4 test personas and switchable PII tiers | Your own OIDC identity provider (or your backend's token/identity layer) |
+| Competition iframe (`/<orgKey>/competition/<id>?noLayout=1`) | Live Rally Cry competition workflow without Rally Cry's outer navigation chrome | The same live Rally Cry URL embedded in production |
+
+```text
++-----------------------------------------------------------------------+
+| Partner Browser Shell (http://localhost:4300)                         |
+|                                                                       |
+|  1. Discovery Catalog --------> GET /api/competitions                 |
+|  2. Theme & SSO Controls                                              |
+|  3. <iframe src="<webBase>/<orgKey>/competition/<id>?noLayout=1...">  |
+|       ^                                                               |
+|       +-- window.postMessage (rc:embed:theme / auth:sso / ready)      |
++-------------------+-------------------------------+-------------------+
+                    |                               |
+                    v                               v
++---------------------------------+   +---------------------------------+
+| Partner Server (:4301 in dev)   |   | Rally Cry Backend + Web         |
+|  - server/rallycryClient.ts     |   |  - /developer/v1/me             |
+|    holds rck_... server-side    +-->|  - /developer/v1/app-connection |
+|  - /partner-oauth               |   |  - /developer/v1/competitions   |
+|    OIDC discovery, JWKS, /token <---+  - Auth issuer + Competition UI  |
++---------------------------------+   +---------------------------------+
+```
+
+---
+
+## Walkthrough: exploring the demo
+
+If you ran `bun run quickstart` with an `rc_connect_...` code or saved credentials, the starter connects automatically on startup. Otherwise, paste an `rc_connect_...` string into the top bar (or expand **Manual fields** to enter an API base, Web base, and `rck_...` key).
+
+### 1. Self-service connection & sandbox invite
+
+Connecting runs two calls from `server/index.ts` using your API key:
+
+1. `GET /developer/v1/me` verifies the key and returns your organization key, granted scopes, current `embedOrigins`, and any `linkedOrganizations` connected via private organization affiliation tags.
+2. When the key includes `app_connection:write`, `PUT /developer/v1/app-connection` adds your host origin to `embedOrigins` (allowing Rally Cry's `Content-Security-Policy: frame-ancestors` header to frame the embed) and registers `/partner-oauth` as an `allowOpaqueSubject` OpenID Connect provider.
+
+If your setup payload included a Rally Cry invite URL, **Open sandbox org invite** sits at the bottom of the left sidebar so you can open and inspect the sandbox organization directly inside Rally Cry.
+
+### 2. Custom tournament discovery
+
+- Clicking **Competitions** fetches `GET /api/competitions`, backed by `GET /developer/v1/competitions?includeLinked=true&excludeStates=CONCLUDED&limit=50`.
+- Results combine competitions run by your organization with active listed competitions across your linked partner leagues.
+- Use the search box (`q`) and organization filter chips (`organizationKey`) to see how you can slice the feed natively inside your own UI before opening an embed.
+
+### 3. Chromeless embed & live `postMessage` theming
+
+Select any tournament card to open `CompetitionEmbedFrame`:
+
+- The iframe loads `<webBase>/<orgKey>/competition/<id>?noLayout=1&...`, hiding Rally Cry's navigation bars so the competition sits flush inside your container.
+- Open **Inspector -> Theme & branding** to switch presets (`Esports Venue Dark`, `Scholastic Crimson`, `Circuit Gold`, `Daylight Portal`) or customize **Mode**, **Primary hex**, **Background hex**, and **Radius (0–24px)**.
+- Every tweak sends a `rc:embed:theme` payload into the iframe over `postMessage` without reloading the page.
+- **Embed snippet** generates copy-pasteable `<iframe>` + `postMessage` code matching your current settings, and **Bridge traffic** shows every live message exchanged between host and iframe.
+
+### 4. OIDC account linking & configurable PII tiers
+
+Rally Cry only requires an immutable opaque `sub` identifier per player to link and persist player accounts. Under **Inspector -> OIDC privacy tier**, pick how much user data `/partner-oauth` emits:
+
+| Tier | Claims emitted in `id_token` and `/userinfo` | Use case |
+| --- | --- | --- |
+| Tier 1 (default) | `{ sub }` | Zero PII shared; only your stable opaque subject identifier |
+| Tier 2 | `{ sub, preferred_username }` | Adds a player handle or screen name without contact PII |
+| Tier 3 | `{ sub, preferred_username, name, email, email_verified: true }` | Full profile claims when your integration chooses to pass contact details |
+
+Switch between four personas to test multiple linked users (`Player One / partner_usr_01`, `Player Two / partner_usr_02`, `Team Captain / partner_cpt_03`, `Guest Viewer / partner_gst_04`):
+
+1. Click **Sign in with Partner SSO** (sends `rc:embed:auth:sso`).
+2. Review the exact JSON claims shown on the `/partner-oauth/authorize` consent prompt and select **Authorize Link**.
+3. The iframe finishes PKCE exchange, creates or looks up the Rally Cry user mapped to that `sub`, and returns to `?noLayout=1` signed in.
+4. In **Inspector**, verify **Iframe auth** updates to `Authenticated (<rc uid>)` and click **Refresh JWT** to inspect the signed RS256 payload.
+5. Click **End session** (sends `rc:embed:session:reset`) before switching to another tier or persona. (Note: update the privacy tier or persona *before* clicking **Sign in with Partner SSO**.)
+
+---
+
+## Integrating into your application
+
+### 1. Keep your Developer API client server-side
+
+Do not ship `rck_...` API keys in browser code, desktop launchers, or mobile clients. Adapt `server/rallycryClient.ts` on your backend with `Authorization: Bearer <apiKey>`:
+
+- `competitions:read`, `entries:read`, `matches:read`: discover linked competitions and read competition data.
+- `app_connection:write`: required if your service updates allowed `embedOrigins` or OIDC `ssoProvider` settings via `/developer/v1/app-connection` rather than Rally Cry admin settings.
+
+### 2. Register embed origins & OIDC (`GET/PUT /developer/v1/app-connection`)
+
+Configure which origins may frame Rally Cry competitions and which OpenID Connect issuer signs your players in:
+
+```http
+PUT /developer/v1/app-connection
+Authorization: Bearer rck_...
+Content-Type: application/json
+
+{
+  "embedOrigins": [
+    "https://app.partner.example",
+    "https://portal.partner.example"
+  ],
+  "ssoProvider": {
+    "label": "Partner Account",
+    "issuerUrl": "https://auth.partner.example/oauth2",
+    "clientId": "rallycry-embed-prod",
+    "clientSecret": "your-oidc-client-secret",
+    "enabled": true,
+    "tokenAuthMethod": "CLIENT_SECRET_BASIC"
+  }
+}
+```
+
+- `embedOrigins`: exact `https://host[:port]` origins allowed in Rally Cry's `Content-Security-Policy: frame-ancestors` header and accepted by the iframe `postMessage` bridge.
+- `ssoProvider`: automatically sets `allowOpaqueSubject: true` so `sub`-only tokens succeed without requiring `email`.
+
+### 3. Query competitions (`GET /developer/v1/competitions`)
+
+| Query parameter | Type | Description |
+| --- | --- | --- |
+| `includeLinked` | `boolean` | Include competitions owned by organizations sharing a private link tag with yours |
+| `organizationKey` | `string` | Filter to a single organization slug |
+| `q` | `string` | Case-insensitive search query |
+| `excludeStates` | `string` | E.g. `CONCLUDED` to omit completed competitions |
+| `limit` | `number` | Page size (e.g. `50`) paired with cursor pagination via `nextCursor` |
+
+Each record includes `id`, `name`, `state`, `organizationKey`, `organizationName`, `bannerImage`, `cardImage`, `description`, and `game` (`id`, `name`, `icon`, `image`).
+
+### 4. Frame competitions & implement the `postMessage` bridge
+
+Load the iframe with `?noLayout=1` plus initial theme tokens:
+
+```text
+https://<webBase>/<organizationKey>/competition/<competitionId>?noLayout=1&mode=dark&primary=%232563eb&secondary=%2338bdf8&bg=%230b1120&radius=10&glass=0.88
+```
+
+Supported URL parameters: `noLayout=1` (required), `mode` (`dark` | `light`), `primary`, `secondary`, `bg` (hex strings), `radius` (`0`–`24`), `glass` (`0.5`–`1`), and `hideBranding=1`. Add `allow="clipboard-write"` on the `<iframe>` so invite-copy actions inside competitions work cleanly.
+
+Always check both `event.origin === new URL(webBase).origin` and `event.source === iframe.contentWindow` before handling messages (`src/components/CompetitionEmbedFrame.tsx`).
+
+**Host -> Embed (`iframe.contentWindow.postMessage`)**
+
+| Type | Payload | Behavior |
+| --- | --- | --- |
+| `rc:embed:theme` | `{ type: "rc:embed:theme", theme: { mode, primary, secondary, bg, radius, glass, hideBranding } }` | Updates theme tokens live without reloading the iframe |
+| `rc:embed:auth:sso` | `{ type: "rc:embed:auth:sso", orgKey? }` | Begins OIDC + PKCE sign-in inside the iframe using your org's registered SSO provider |
+| `rc:embed:session:reset` | `{ type: "rc:embed:session:reset" }` | Clears the Rally Cry session inside the iframe (call before switching logged-in players on shared PCs/kiosks) |
+
+**Embed -> Host (`window.addEventListener("message", ...)`)**
+
+| Type | Payload | Behavior |
+| --- | --- | --- |
+| `rc:embed:ready` | `{ type: "rc:embed:ready", version: 1, competitionId, authenticated, userHandle }` | Emitted when the bridge initializes and on auth changes (wait for this before sending `rc:embed:theme` or `rc:embed:auth:sso`) |
+| `rc:embed:height` | `{ type: "rc:embed:height", height }` | Content height (`240`–`4000` px) for auto-sizing the embed container |
+| `rc:embed:session:cleared` | `{ type: "rc:embed:session:cleared", competitionId }` | Confirms logout completed after `rc:embed:session:reset` |
+| `rc:embed:auth:error` | `{ type: "rc:embed:auth:error", code, message }` | Reports SSO startup failure (such as missing `orgKey` or an insecure HTTP origin blocking WebCrypto) |
+
+### 5. Swap `/partner-oauth` for your production OIDC provider
+
+1. Serve `/.well-known/openid-configuration` under `issuerUrl` advertising `authorization_endpoint`, `token_endpoint`, `jwks_uri`, and `S256` PKCE support.
+2. Sign `id_token` JWTs with `RS256`, include `kid` in the JWT header, and publish public keys at `jwks_uri`. Rotate `kid` whenever signing keys change so Rally Cry's JWKS cache refreshes automatically.
+3. Validate `client_id`, `client_secret` (`CLIENT_SECRET_BASIC` or `CLIENT_SECRET_POST`), `redirect_uri`, and the `S256` `code_verifier` at `/token`, and echo the caller's `nonce` in the `id_token`.
+4. Use a stable, never-recycled `sub` per user. Email and name are optional (`allowOpaqueSubject` is enabled via `/developer/v1/app-connection`).
+5. **Seamless SSO without a second login prompt**: `server/oidc.ts` shows a consent screen so you can inspect claims during testing. In your production IdP, if a player already has an active launcher or web session, `/authorize` can issue the `302` redirect with `?code=...&state=...` immediately without user interaction. When `rc:embed:ready` reports `authenticated: false`, you can trigger `rc:embed:auth:sso` automatically for logged-in users.
+
+---
+
+## Hosted tunneling & local Rally Cry development
+
+### Using a remote Rally Cry backend from your laptop
+
+Remote Rally Cry servers require HTTPS endpoints for OIDC discovery, JWKS, and token exchange and cannot call `http://localhost:4300`:
+
+1. Expose port `4300` over HTTPS (for example with `cloudflared tunnel --url http://localhost:4300`).
+2. Start `bun run quickstart` (or `PUBLIC_ORIGIN=https://<your-tunnel-host> bun run dev`) and open the starter at `https://<your-tunnel-host>`.
+
+Always open the starter via `http://localhost:4300` or an `https://` origin rather than an `http://192.168.x.x` LAN IP, because WebCrypto PKCE requires a secure browser context.
+
+### Running against a local `universal-rally-cry` checkout
+
+1. Start local Web (`:4000`) and API (`:9080`) with localhost HTTP OIDC allowed:
+
+   ```bash
+   RC_ORG_SSO_ALLOW_LOCALHOST=1 bun run stack:up web api
+   ```
+
+2. Seed a sandbox organization linked via private tag `partner-sandbox-network` and generate an `rc_connect_...` code:
+
+   ```bash
+   bun run --cwd apps/api seed-partner-sandbox
+   ```
+
+   Optional flags: `--org-key`, `--org-name`, `--link-orgs`, `--api-base`, `--web-base`.
+
+3. Run `bun run quickstart` in this repo and either paste the printed `connectionCode` or choose **Local Rally Cry**.
+
+---
+
+## Codebase map, configuration & troubleshooting
+
+### Files
+
+| File | Purpose |
+| --- | --- |
+| `scripts/quickstart.ts` | Interactive setup wizard (`bun run quickstart`), `.env.local` writer, dev process launcher, browser opener |
+| `server/index.ts` | Hono API server (`/api/connection`, `/api/competitions`, `/api/oidc/config`) and static `dist/` host in production |
+| `server/rallycryClient.ts` | `rc_connect_` encoder/decoder and typed client for `/developer/v1/me`, `/app-connection`, `/competitions` |
+| `server/oidc.ts` | Self-contained RS256 OIDC + `S256` PKCE provider mounted at `/partner-oauth` |
+| `src/App.tsx` | Responsive starter shell, connection bar, preset/sidebar wiring |
+| `src/components/CompetitionDiscovery.tsx` | Custom competition grid with search and linked-org filtering |
+| `src/components/CompetitionEmbedFrame.tsx` | `?noLayout=1` iframe host, origin/source-verified `postMessage` handler, SSO & reset actions |
+| `src/components/InspectorDrawer.tsx` | Theme presets/controls, OIDC tier & persona controls, JWT viewer, embed snippet, live message log |
+| `src/shared/presets.ts` | Four theme presets (`PARTNER_PRESETS`) and four personas (`PARTNER_PERSONAS`) |
+| `tests/demo.test.ts` | Unit and integration tests covering codecs, OIDC tiers, connection registration, and quickstart helpers |
+
+### Environment variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `4301` (`dev`) / `4300` (`production`) | Port bound by `server/index.ts` |
+| `NODE_ENV` | unset | Set to `production` by `bun run start` to serve built `dist/` alongside `/api` and `/partner-oauth` |
+| `PUBLIC_ORIGIN` | Request origin | Public base URL registered in `embedOrigins` and OIDC `issuerUrl` behind proxies/tunnels |
+| `RC_CONNECT_CODE` | unset | Pasteable `rc_connect_...` payload applied automatically at startup |
+| `RC_API_BASE` / `RC_WEB_BASE` / `RC_API_KEY` | unset | Alternative startup credentials when not passing `RC_CONNECT_CODE` (optional `RC_ORG_KEY`, `RC_INVITE_URL`) |
+| `PARTNER_OIDC_CLIENT_ID` | `partner-demo-client` | OIDC client ID registered with Rally Cry and expected by `/partner-oauth` |
+| `PARTNER_OIDC_CLIENT_SECRET` | Random 24-byte `base64url` per boot | OIDC client secret registered via `PUT /developer/v1/app-connection` |
+| `PARTNER_SSO_LABEL` | `Partner SSO` | Label displayed for your sign-in provider |
+
+### Scripts
+
+```bash
+bun run quickstart # Guided setup + start dev servers + open browser tabs (--reconfigure, --no-open)
+bun run dev        # Start Hono backend (:4301) and Vite frontend (:4300) without interactive prompts
+bun run build      # Build production frontend bundle to dist/
+bun run start      # Run single-process production server on port 4300
+bun run typecheck  # Typecheck src/, server/, scripts/, and tests/
+bun test           # Run test suite (tests/demo.test.ts)
+```
+
+### Troubleshooting
+
+- **`Partner SSO sign-in requires HTTPS or localhost`**: Open the UI on `http://localhost:4300` or an `https://` URL so `window.crypto.subtle` is enabled inside the iframe.
+- **OIDC registration fails against hosted Rally Cry**: Make sure `PUBLIC_ORIGIN` is set to a public `https://` URL pointing at your starter so Rally Cry's backend can fetch `/partner-oauth/.well-known/openid-configuration` and `/partner-oauth/jwks.json`. Locally, ensure Rally Cry started with `RC_ORG_SSO_ALLOW_LOCALHOST=1`.
+- **`API key lacks app_connection:write`**: Discovery still works, while `embedOrigins` and your OIDC provider must be configured in Rally Cry organization settings unless the API key grants `app_connection:write`.
+- **Iframe refuses to load (`frame-ancestors`)**: Check **embedOrigins** in `/api/connection` matches the exact protocol, host, and port in your browser address bar.

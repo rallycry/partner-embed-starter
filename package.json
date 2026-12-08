@@ -1,0 +1,32 @@
+{
+  "name": "rallycry-partner-embed-starter",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "quickstart": "bun scripts/quickstart.ts",
+    "dev": "bun --hot server/index.ts & bunx vite --host 0.0.0.0 --port 4300",
+    "build": "bunx vite build",
+    "start": "NODE_ENV=production PORT=4300 bun server/index.ts",
+    "typecheck": "bunx tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "hono": "^4.7.10",
+    "jose": "^6.0.11",
+    "lucide-react": "^0.511.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "^3.25.32"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.5.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

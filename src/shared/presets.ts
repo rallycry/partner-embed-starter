@@ -1,0 +1,103 @@
+import type { PartnerPersona, PartnerPreset } from "./types"
+
+export const PARTNER_PRESETS: PartnerPreset[] = [
+  {
+    id: "venue-dark",
+    name: "Esports Venue Dark",
+    description: "Deep slate shell styled for venue kiosks and client launchers.",
+    brandTitle: "Partner Arena",
+    defaultTier: 1,
+    theme: {
+      mode: "dark",
+      primary: "#2563eb",
+      secondary: "#38bdf8",
+      bg: "#0b1120",
+      radius: 10,
+      glass: 0.88,
+      hideBranding: false,
+    },
+  },
+  {
+    id: "campus-crimson",
+    name: "Scholastic Crimson",
+    description: "Zero-PII campus theme with warm crimson accenting.",
+    brandTitle: "Campus Portal",
+    defaultTier: 1,
+    theme: {
+      mode: "dark",
+      primary: "#dc2626",
+      secondary: "#f97316",
+      bg: "#120d10",
+      radius: 8,
+      glass: 0.9,
+      hideBranding: false,
+    },
+  },
+  {
+    id: "circuit-amber",
+    name: "Circuit Gold",
+    description: "Tournament organizer shell with gold highlights.",
+    brandTitle: "League Hub",
+    defaultTier: 2,
+    theme: {
+      mode: "dark",
+      primary: "#d97706",
+      secondary: "#facc15",
+      bg: "#14110b",
+      radius: 12,
+      glass: 0.84,
+      hideBranding: false,
+    },
+  },
+  {
+    id: "daylight-clean",
+    name: "Daylight Portal",
+    description: "High-contrast light surface for web portals.",
+    brandTitle: "Partner Web",
+    defaultTier: 1,
+    theme: {
+      mode: "light",
+      primary: "#4f46e5",
+      secondary: "#0ea5e9",
+      bg: "#f4f6fb",
+      radius: 10,
+      glass: 0.94,
+      hideBranding: false,
+    },
+  },
+]
+
+export const PARTNER_PERSONAS: PartnerPersona[] = [
+  {
+    id: "player-primary",
+    label: "Player One",
+    sub: "partner_usr_01",
+    handle: "alex_m14",
+    email: "alex.morales@partner.example",
+    name: "Alex Morales",
+  },
+  {
+    id: "player-alt",
+    label: "Player Two",
+    sub: "partner_usr_02",
+    handle: "jordan_k9",
+    email: "jordan.kim@partner.example",
+    name: "Jordan Kim",
+  },
+  {
+    id: "captain",
+    label: "Team Captain",
+    sub: "partner_cpt_03",
+    handle: "sam_cpt",
+    email: "sam.rivera@partner.example",
+    name: "Sam Rivera",
+  },
+  {
+    id: "spectator",
+    label: "Guest Viewer",
+    sub: "partner_gst_04",
+    handle: "viewer_guest",
+    email: "guest@partner.example",
+    name: "Guest Viewer",
+  },
+]
