@@ -2,6 +2,21 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeft, ExternalLink, KeyRound, LogOut } from "lucide-react"
 import type { EmbedTheme, PartnerCompetitionSummary, PostMessageLogEntry } from "../shared/types"
 
+export function isAllowedEmbedOrigin(origin: string, webBase: string): boolean {
+  try {
+    const candidate = new URL(origin)
+    const base = new URL(webBase)
+    if (candidate.origin === base.origin) return true
+    if (candidate.protocol !== base.protocol || candidate.port !== base.port) return false
+    const baseHost = base.hostname.toLowerCase()
+    const candHost = candidate.hostname.toLowerCase()
+    if (baseHost === "localhost" || /^[0-9.]+$/.test(baseHost) || baseHost.includes(":")) return false
+    return candHost.endsWith(`.${baseHost}`)
+  } catch {
+    return false
+  }
+}
+
 interface CompetitionEmbedFrameProps {
   competition: PartnerCompetitionSummary
   webBase: string
@@ -40,6 +55,7 @@ export function CompetitionEmbedFrame({
       return "*"
     }
   }, [webBase])
+  const activeFrameOriginRef = useRef<string>(targetOrigin)
 
   const initialEmbedSrc = useMemo(() => {
     const cleanWebBase = webBase.replace(/\/+$/, "")
@@ -64,13 +80,14 @@ export function CompetitionEmbedFrame({
   useEffect(() => {
     setReady(false)
     setAuthError(null)
+    activeFrameOriginRef.current = targetOrigin
     onEmbedSrcChange(initialEmbedSrc)
-  }, [initialEmbedSrc, onEmbedSrcChange])
+  }, [initialEmbedSrc, targetOrigin, onEmbedSrcChange])
 
   const postToIframe = (payload: Record<string, unknown>) => {
     const win = iframeRef.current?.contentWindow
     if (!win) return
-    win.postMessage(payload, targetOrigin)
+    win.postMessage(payload, activeFrameOriginRef.current)
     onIframeMessage("host -> embed", String(payload.type ?? "unknown"), payload)
   }
 
@@ -81,12 +98,13 @@ export function CompetitionEmbedFrame({
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      if (targetOrigin !== "*" && event.origin !== targetOrigin) return
+      if (targetOrigin !== "*" && !isAllowedEmbedOrigin(event.origin, webBase)) return
       if (event.source !== iframeRef.current?.contentWindow) return
       if (typeof event.data !== "object" || event.data === null) return
       const data = event.data as Record<string, unknown>
       if (typeof data.type !== "string" || !data.type.startsWith("rc:embed:")) return
 
+      activeFrameOriginRef.current = event.origin
       onIframeMessage("embed -> host", data.type, data)
 
       if (data.type === "rc:embed:ready") {
@@ -109,7 +127,7 @@ export function CompetitionEmbedFrame({
 
     window.addEventListener("message", onMessage)
     return () => window.removeEventListener("message", onMessage)
-  }, [targetOrigin, onIframeMessage, onReadyStateChange])
+  }, [targetOrigin, webBase, onIframeMessage, onReadyStateChange])
 
   const triggerPartnerSso = () => {
     setAuthError(null)

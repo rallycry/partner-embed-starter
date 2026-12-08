@@ -408,6 +408,7 @@ button {
   left: 14px;
   color: var(--text-secondary);
   pointer-events: none;
+  z-index: 1;
 }
 
 .search-input,
@@ -996,7 +997,8 @@ button {
     padding: 4px 9px;
   }
 
-  .hide-xs {
+  .hide-xs,
+  .brand-wordmark {
     display: none;
   }
 

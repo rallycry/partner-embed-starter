@@ -11,6 +11,7 @@ import {
   resolveBrowserOpenCommand,
 } from "../scripts/quickstart"
 import { createStarterServer, mergeEmbedOrigins } from "../server/index"
+import { isAllowedEmbedOrigin } from "../src/components/CompetitionEmbedFrame"
 import { buildTierClaims } from "../server/oidc"
 import { decodeConnectionCode, type FetchLike } from "../server/rallycryClient"
 
@@ -312,5 +313,11 @@ describe("Quickstart CLI helpers", () => {
     expect(merged).not.toContain("https://old-1.trycloudflare.com")
     expect(merged).not.toContain("https://old-2.trycloudflare.com")
     expect(merged[merged.length - 1]).toBe("https://new-tunnel.trycloudflare.com")
+
+    expect(isAllowedEmbedOrigin("https://dev.rallycry.gg", "https://dev.rallycry.gg")).toBe(true)
+    expect(isAllowedEmbedOrigin("https://ecac.dev.rallycry.gg", "https://dev.rallycry.gg")).toBe(true)
+    expect(isAllowedEmbedOrigin("https://evil.example", "https://dev.rallycry.gg")).toBe(false)
+    expect(isAllowedEmbedOrigin("https://dev.rallycry.gg.evil.example", "https://dev.rallycry.gg")).toBe(false)
+    expect(isAllowedEmbedOrigin("http://ecac.dev.rallycry.gg", "https://dev.rallycry.gg")).toBe(false)
   })
 })
