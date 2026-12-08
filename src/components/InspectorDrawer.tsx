@@ -23,7 +23,7 @@ interface InspectorDrawerProps {
   onRefreshOidc: () => void
   lastJwt: LastJwtSnapshot | null
   embedSrc: string
-  embedAuthState: { authenticated: boolean; userHandle: string | null }
+  embedAuthState: { authenticated: boolean; subject: string | null }
   messageLog: PostMessageLogEntry[]
 }
 
@@ -47,7 +47,7 @@ export function InspectorDrawer({
 
   if (!open) return null
 
-  const snippet = `<iframe src="${embedSrc || "https://rallycry.gg/my-org/competition/123?noLayout=1&mode=dark"}" />
+  const snippet = `<iframe src="${embedSrc || "https://rallycry.gg/my-org/competition/123?noLayout=1&embed=1&mode=dark"}" />
 
 iframe.contentWindow.postMessage({
   type: "rc:embed:theme",
@@ -185,7 +185,7 @@ iframe.contentWindow.postMessage({
               <span>Iframe auth</span>
               <strong data-testid="embed-auth-status">
                 {embedAuthState.authenticated
-                  ? `Authenticated (${embedAuthState.userHandle ?? "no handle"})`
+                  ? `Authenticated (${embedAuthState.subject ?? "no subject"})`
                   : "Signed out"}
               </strong>
             </div>

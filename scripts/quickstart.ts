@@ -207,7 +207,7 @@ async function promptFreshConfig(
         (await rl.question("Organization key (optional, e.g. partner-sandbox): ")).trim() || undefined
       const adminUrl = buildAdminApiKeysUrl(webBase, orgKey)
       process.stdout.write(
-        `\nRequired Developer API key scopes: competitions:read, entries:read, matches:read, app_connection:write\n`,
+        `\nRequired Developer API key scopes: competitions:read, entries:read, matches:read, and staff-granted app_connection:write\n`,
       )
       if (!noOpen) {
         const shouldOpen = await askYesNo(
@@ -378,7 +378,7 @@ async function runQuickstart(): Promise<void> {
 
     process.stdout.write(
       "\nNext steps in the UI:\n" +
-        "  1. Click any linked competition to load the chromeless ?noLayout=1 embed.\n" +
+        "  1. Click any linked competition to load the chromeless ?noLayout=1&embed=1 embed.\n" +
         "  2. Open Inspector to switch theme presets and watch live rc:embed:theme messages.\n" +
         "  3. Click Sign in with Partner SSO to test Tier-1 zero-PII linking and inspect the JWT.\n" +
         "Press Ctrl+C to stop.\n",

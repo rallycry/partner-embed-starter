@@ -57,9 +57,9 @@ export function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
 
   const [embedSrc, setEmbedSrc] = useState("")
-  const [embedAuthState, setEmbedAuthState] = useState<{ authenticated: boolean; userHandle: string | null }>({
+  const [embedAuthState, setEmbedAuthState] = useState<{ authenticated: boolean; subject: string | null }>({
     authenticated: false,
-    userHandle: null,
+    subject: null,
   })
   const [lastJwt, setLastJwt] = useState<LastJwtSnapshot | null>(null)
   const [messageLog, setMessageLog] = useState<PostMessageLogEntry[]>([])

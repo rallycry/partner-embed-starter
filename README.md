@@ -1,6 +1,6 @@
 # Rally Cry Partner Embed Starter
 
-Integrate live Rally Cry tournament discovery, chromeless competition views (`?noLayout=1`), and zero-PII OIDC account linking into any external game launcher, venue client, campus portal, or tournament hub.
+Integrate live Rally Cry tournament discovery, chromeless competition views (`?noLayout=1&embed=1`), and zero-PII OIDC account linking into any external game launcher, venue client, campus portal, or tournament hub.
 
 This repository is a working host reference application wired to a live Rally Cry backend. Nothing in the competition or auth path is stubbed: discovery queries Rally Cry's Developer API, each competition opens a live embedded Rally Cry page in an `<iframe>`, and sign-in runs a real OpenID Connect + PKCE (`S256`) handshake.
 
@@ -34,7 +34,7 @@ This repository is a working host reference application wired to a live Rally Cr
 | Browser shell (`src/App.tsx`, `CompetitionDiscovery.tsx`) | Reference UI showing custom tournament filtering, embed container, and live integration inspector | Your own client UI, navigation, and competition browser |
 | Backend proxy (`server/index.ts`, `server/rallycryClient.ts`) | Keeps your `rck_...` API key off the client, registers allowed origins/OIDC, and proxies `/developer/v1/*` | Your backend API calling Rally Cry's Developer API |
 | Built-in OIDC provider (`server/oidc.ts` at `/partner-oauth`) | Simulates your identity provider with 4 test personas and switchable PII tiers | Your own OIDC identity provider (or your backend's token/identity layer) |
-| Competition iframe (`/<orgKey>/competition/<id>?noLayout=1`) | Live Rally Cry competition workflow without Rally Cry's outer navigation chrome | The same live Rally Cry URL embedded in production |
+| Competition iframe (`/<orgKey>/competition/<id>?noLayout=1&embed=1`) | Live Rally Cry competition workflow without Rally Cry's outer navigation chrome | The same live Rally Cry URL embedded in production |
 
 ```text
 +-----------------------------------------------------------------------+
@@ -42,7 +42,7 @@ This repository is a working host reference application wired to a live Rally Cr
 |                                                                       |
 |  1. Discovery Catalog --------> GET /api/competitions                 |
 |  2. Theme & SSO Controls                                              |
-|  3. <iframe src="<webBase>/<orgKey>/competition/<id>?noLayout=1...">  |
+|  3. <iframe src="<webBase>/<orgKey>/competition/<id>?noLayout=1&embed=1...">  |
 |       ^                                                               |
 |       +-- window.postMessage (rc:embed:theme / auth:sso / ready)      |
 +-------------------+-------------------------------+-------------------+
@@ -82,7 +82,7 @@ If your setup payload included a Rally Cry invite URL, **Open sandbox org invite
 
 Select any tournament card to open `CompetitionEmbedFrame`:
 
-- The iframe loads `<webBase>/<orgKey>/competition/<id>?noLayout=1&...`, hiding Rally Cry's navigation bars so the competition sits flush inside your container.
+- The iframe loads `<webBase>/<orgKey>/competition/<id>?noLayout=1&embed=1&...`, hiding Rally Cry's navigation bars so the competition sits flush inside your container.
 - Open **Inspector -> Theme & branding** to switch presets (`Esports Venue Dark`, `Scholastic Crimson`, `Circuit Gold`, `Daylight Portal`) or customize **Mode**, **Primary hex**, **Background hex**, and **Radius (0–24px)**.
 - Every tweak sends a `rc:embed:theme` payload into the iframe over `postMessage` without reloading the page.
 - **Embed snippet** generates copy-pasteable `<iframe>` + `postMessage` code matching your current settings, and **Bridge traffic** shows every live message exchanged between host and iframe.
@@ -101,7 +101,7 @@ Switch between four personas to test multiple linked users (`Player One / partne
 
 1. Click **Sign in with Partner SSO** (sends `rc:embed:auth:sso`).
 2. Review the exact JSON claims shown on the `/partner-oauth/authorize` consent prompt and select **Authorize Link**.
-3. The iframe finishes PKCE exchange, creates or looks up the Rally Cry user mapped to that `sub`, and returns to `?noLayout=1` signed in.
+3. The iframe finishes PKCE exchange, creates or looks up the Rally Cry user mapped to that `sub`, and returns to `?noLayout=1&embed=1` signed in.
 4. In **Inspector**, verify **Iframe auth** updates to `Authenticated (<rc uid>)` and click **Refresh JWT** to inspect the signed RS256 payload.
 5. Click **End session** (sends `rc:embed:session:reset`) before switching to another tier or persona. (Note: update the privacy tier or persona *before* clicking **Sign in with Partner SSO**.)
 
@@ -114,7 +114,7 @@ Switch between four personas to test multiple linked users (`Player One / partne
 Do not ship `rck_...` API keys in browser code, desktop launchers, or mobile clients. Adapt `server/rallycryClient.ts` on your backend with `Authorization: Bearer <apiKey>`:
 
 - `competitions:read`, `entries:read`, `matches:read`: discover linked competitions and read competition data.
-- `app_connection:write`: required if your service updates allowed `embedOrigins` or OIDC `ssoProvider` settings via `/developer/v1/app-connection` rather than Rally Cry admin settings.
+- `app_connection:write`: staff-granted scope required if your service updates allowed `embedOrigins` or OIDC `ssoProvider` settings via `/developer/v1/app-connection` rather than Rally Cry staff settings.
 
 ### 2. Register embed origins & OIDC (`GET/PUT /developer/v1/app-connection`)
 
@@ -158,13 +158,13 @@ Each record includes `id`, `name`, `state`, `organizationKey`, `organizationName
 
 ### 4. Frame competitions & implement the `postMessage` bridge
 
-Load the iframe with `?noLayout=1` plus initial theme tokens:
+Load the iframe with `?noLayout=1&embed=1` plus initial theme tokens:
 
 ```text
-https://<webBase>/<organizationKey>/competition/<competitionId>?noLayout=1&mode=dark&primary=%232563eb&secondary=%2338bdf8&bg=%230b1120&radius=10&glass=0.88
+https://<webBase>/<organizationKey>/competition/<competitionId>?noLayout=1&embed=1&mode=dark&primary=%232563eb&secondary=%2338bdf8&bg=%230b1120&radius=10&glass=0.88
 ```
 
-Supported URL parameters: `noLayout=1` (required), `mode` (`dark` | `light`), `primary`, `secondary`, `bg` (hex strings), `radius` (`0`–`24`), `glass` (`0.5`–`1`), and `hideBranding=1`. Add `allow="clipboard-write"` on the `<iframe>` so invite-copy actions inside competitions work cleanly.
+Supported URL parameters: `noLayout=1&embed=1` (required), `mode` (`dark` | `light`), `primary`, `secondary`, `bg` (hex strings), `radius` (`0`–`24`), `glass` (`0.5`–`1`), and `hideBranding=1`. Add `allow="clipboard-write"` on the `<iframe>` so invite-copy actions inside competitions work cleanly.
 
 Always check both `event.origin === new URL(webBase).origin` and `event.source === iframe.contentWindow` before handling messages (`src/components/CompetitionEmbedFrame.tsx`).
 
@@ -180,7 +180,7 @@ Always check both `event.origin === new URL(webBase).origin` and `event.source =
 
 | Type | Payload | Behavior |
 | --- | --- | --- |
-| `rc:embed:ready` | `{ type: "rc:embed:ready", version: 1, competitionId, authenticated, userHandle }` | Emitted when the bridge initializes and on auth changes (wait for this before sending `rc:embed:theme` or `rc:embed:auth:sso`) |
+| `rc:embed:ready` | `{ type: "rc:embed:ready", version: 1, competitionId, authenticated, subject }` | Emitted when the bridge initializes and on auth changes (`subject` is included only for verified parent origins and contains only the opaque `uid` with zero PII; wait for this before sending `rc:embed:theme` or `rc:embed:auth:sso`) |
 | `rc:embed:height` | `{ type: "rc:embed:height", height }` | Content height (`240`–`4000` px) for auto-sizing the embed container |
 | `rc:embed:session:cleared` | `{ type: "rc:embed:session:cleared", competitionId }` | Confirms logout completed after `rc:embed:session:reset` |
 | `rc:embed:auth:error` | `{ type: "rc:embed:auth:error", code, message }` | Reports SSO startup failure (such as missing `orgKey` or an insecure HTTP origin blocking WebCrypto) |
@@ -214,13 +214,13 @@ Always open the starter via `http://localhost:4300` or an `https://` origin rath
    RC_ORG_SSO_ALLOW_LOCALHOST=1 bun run stack:up web api
    ```
 
-2. Seed a sandbox organization linked via private tag `partner-sandbox-network` and generate an `rc_connect_...` code:
+2. Seed a local sandbox organization linked to explicit target organizations via private tag `partner-sandbox-network` and generate an `rc_connect_...` code:
 
    ```bash
-   bun run --cwd apps/api seed-partner-sandbox
+   bun run --cwd apps/api seed-partner-sandbox --link-orgs=company-clash
    ```
 
-   Optional flags: `--org-key`, `--org-name`, `--link-orgs`, `--api-base`, `--web-base`.
+   Optional flags: `--org-key`, `--org-name`, `--api-base`, `--web-base` (`--link-orgs` is required; refuses production or non-local databases).
 
 3. Run `bun run quickstart` in this repo and either paste the printed `connectionCode` or choose **Local Rally Cry**.
 
@@ -238,7 +238,7 @@ Always open the starter via `http://localhost:4300` or an `https://` origin rath
 | `server/oidc.ts` | Self-contained RS256 OIDC + `S256` PKCE provider mounted at `/partner-oauth` |
 | `src/App.tsx` | Responsive starter shell, connection bar, preset/sidebar wiring |
 | `src/components/CompetitionDiscovery.tsx` | Custom competition grid with search and linked-org filtering |
-| `src/components/CompetitionEmbedFrame.tsx` | `?noLayout=1` iframe host, origin/source-verified `postMessage` handler, SSO & reset actions |
+| `src/components/CompetitionEmbedFrame.tsx` | `?noLayout=1&embed=1` iframe host, origin/source-verified `postMessage` handler, SSO & reset actions |
 | `src/components/InspectorDrawer.tsx` | Theme presets/controls, OIDC tier & persona controls, JWT viewer, embed snippet, live message log |
 | `src/shared/presets.ts` | Four theme presets (`PARTNER_PRESETS`) and four personas (`PARTNER_PERSONAS`) |
 | `tests/demo.test.ts` | Unit and integration tests covering codecs, OIDC tiers, connection registration, and quickstart helpers |

@@ -11,7 +11,7 @@ interface CompetitionEmbedFrameProps {
   onBack: () => void
   onIframeMessage: (direction: PostMessageLogEntry["direction"], type: string, payload: unknown) => void
   onEmbedSrcChange: (url: string) => void
-  onReadyStateChange: (state: { authenticated: boolean; userHandle: string | null }) => void
+  onReadyStateChange: (state: { authenticated: boolean; subject: string | null }) => void
 }
 
 export function CompetitionEmbedFrame({
@@ -29,7 +29,7 @@ export function CompetitionEmbedFrame({
   const [iframeHeight, setIframeHeight] = useState(720)
   const [ready, setReady] = useState(false)
   const [authenticated, setAuthenticated] = useState(false)
-  const [userHandle, setUserHandle] = useState<string | null>(null)
+  const [subject, setSubject] = useState<string | null>(null)
   const [authError, setAuthError] = useState<string | null>(null)
 
   const targetOrgKey = competition.organizationKey ?? sandboxOrgKey ?? ""
@@ -48,6 +48,7 @@ export function CompetitionEmbedFrame({
       : `/competition/${String(competition.id)}`
     const url = new URL(`${cleanWebBase}${path}`)
     url.searchParams.set("noLayout", "1")
+    url.searchParams.set("embed", "1")
     url.searchParams.set("mode", theme.mode)
     url.searchParams.set("primary", theme.primary)
     url.searchParams.set("secondary", theme.secondary)
@@ -89,16 +90,16 @@ export function CompetitionEmbedFrame({
       if (data.type === "rc:embed:ready") {
         setReady(true)
         const nextAuthed = Boolean(data.authenticated)
-        const nextHandle = typeof data.userHandle === "string" ? data.userHandle : null
+        const nextSubject = typeof data.subject === "string" ? data.subject : null
         setAuthenticated(nextAuthed)
-        setUserHandle(nextHandle)
-        onReadyStateChange({ authenticated: nextAuthed, userHandle: nextHandle })
+        setSubject(nextSubject)
+        onReadyStateChange({ authenticated: nextAuthed, subject: nextSubject })
       } else if (data.type === "rc:embed:height" && typeof data.height === "number") {
         setIframeHeight(Math.max(480, Math.min(2400, data.height)))
       } else if (data.type === "rc:embed:session:cleared") {
         setAuthenticated(false)
-        setUserHandle(null)
-        onReadyStateChange({ authenticated: false, userHandle: null })
+        setSubject(null)
+        onReadyStateChange({ authenticated: false, subject: null })
       } else if (data.type === "rc:embed:auth:error") {
         setAuthError(typeof data.message === "string" ? data.message : "Authentication failed inside embed.")
       }
@@ -132,7 +133,7 @@ export function CompetitionEmbedFrame({
             <div className="embed-title">{competition.name ?? `Competition #${String(competition.id)}`}</div>
             <div className="embed-meta">
               {competition.organizationName ?? targetOrgKey}
-              {ready ? (authenticated ? ` · Signed in${userHandle ? ` as ${userHandle}` : ""}` : " · Guest session") : " · Loading embed"}
+              {ready ? (authenticated ? ` · Signed in${subject ? ` as ${subject}` : ""}` : " · Guest session") : " · Loading embed"}
             </div>
           </div>
         </div>
