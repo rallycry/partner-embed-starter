@@ -7,14 +7,17 @@ export default defineConfig({
   server: {
     host: "0.0.0.0",
     port: 4300,
+    allowedHosts: true,
     proxy: {
       "/partner-oauth": {
         target: "http://127.0.0.1:4301",
         changeOrigin: true,
+        xfwd: true,
       },
       "/api": {
         target: "http://127.0.0.1:4301",
         changeOrigin: true,
+        xfwd: true,
       },
     },
   },

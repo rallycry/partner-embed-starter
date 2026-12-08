@@ -18,7 +18,7 @@ This repository is a working host reference application wired to a live Rally Cr
    bun run quickstart
    ```
 
-   The quickstart wizard walks through pasting an `rc_connect_...` setup code (or picking **Rally Cry Dev** / **Local Rally Cry** and entering a Developer API key), verifies your key against `/developer/v1/me`, optionally opens the Rally Cry pages in your browser, saves `.env.local`, boots the app, and launches your browser already connected.
+   The quickstart wizard walks through pasting an `rc_connect_...` setup code (or picking **Rally Cry Dev** / **Local Rally Cry** and entering a Developer API key), verifies your key against `/developer/v1/me`, automatically launches a `cloudflared` HTTPS quick tunnel when connecting to hosted Rally Cry (if installed) so embeds and OIDC callbacks work immediately, saves `.env.local`, boots the app, and launches your browser already connected.
 
    Pass `--reconfigure` to replace saved `.env.local` settings, or `--no-open` to skip opening browser tabs.
 
@@ -199,10 +199,10 @@ Always check both `event.origin === new URL(webBase).origin` and `event.source =
 
 ### Using a remote Rally Cry backend from your laptop
 
-Remote Rally Cry servers require HTTPS endpoints for OIDC discovery, JWKS, and token exchange and cannot call `http://localhost:4300`:
+Hosted Rally Cry servers require a public `https://` host origin for both iframe `Content-Security-Policy: frame-ancestors` and `/partner-oauth` OIDC discovery, JWKS, and token exchange (they cannot reach `http://localhost:4300`):
 
-1. Expose port `4300` over HTTPS (for example with `cloudflared tunnel --url http://localhost:4300`).
-2. Start `bun run quickstart` (or `PUBLIC_ORIGIN=https://<your-tunnel-host> bun run dev`) and open the starter at `https://<your-tunnel-host>`.
+1. Install [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) (`brew install cloudflared` on macOS) and run `bun run quickstart` — the wizard offers to launch an automatic `cloudflared tunnel --url http://localhost:4300` and open the resulting `https://<slug>.trycloudflare.com` URL for you.
+2. Or run your own HTTPS tunnel (`cloudflared tunnel --url http://localhost:4300`, ngrok, etc.), set `PUBLIC_ORIGIN=https://<your-tunnel-host>`, and open the starter at `https://<your-tunnel-host>`.
 
 Always open the starter via `http://localhost:4300` or an `https://` origin rather than an `http://192.168.x.x` LAN IP, because WebCrypto PKCE requires a secure browser context.
 

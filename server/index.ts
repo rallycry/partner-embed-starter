@@ -13,7 +13,39 @@ import {
 } from "./oidc"
 import { decodeConnectionCode, RallyCryApiError, RallyCryPartnerClient, type FetchLike } from "./rallycryClient"
 
+import { extractTryCloudflareUrl, isEphemeralTunnelOrigin } from "../scripts/quickstart"
+
 const PORT = Number(process.env.PORT ?? (process.env.NODE_ENV === "production" ? "4300" : "4301"))
+const MAX_EMBED_ORIGINS = 10
+
+function tunnelProviderKind(origin: string): "trycloudflare" | "ngrok" | null {
+  try {
+    const host = new URL(origin).hostname.toLowerCase()
+    if (host.endsWith(".trycloudflare.com")) return "trycloudflare"
+    if (host.endsWith(".ngrok-free.app") || host.endsWith(".ngrok.io")) return "ngrok"
+    return null
+  } catch {
+    return null
+  }
+}
+
+export function mergeEmbedOrigins(existing: readonly string[], nextOrigin: string): string[] {
+  const normalizedNext = nextOrigin.replace(/\/+$/, "")
+  const nextProvider = isEphemeralTunnelOrigin(normalizedNext) ? tunnelProviderKind(normalizedNext) : null
+  const kept: string[] = []
+  for (const entry of existing) {
+    const clean = entry.replace(/\/+$/, "")
+    if (!clean || clean === normalizedNext) continue
+    if (nextProvider !== null && tunnelProviderKind(clean) === nextProvider) continue
+    if (!kept.includes(clean)) kept.push(clean)
+  }
+  const combined = [...kept, normalizedNext]
+  return combined.length > MAX_EMBED_ORIGINS
+    ? combined.slice(combined.length - MAX_EMBED_ORIGINS)
+    : combined
+}
+
+export { extractTryCloudflareUrl, isEphemeralTunnelOrigin }
 
 interface StoredConnection {
   apiBase: string
@@ -84,6 +116,7 @@ export function createStarterServer(options?: {
 }) {
   const app = new Hono()
   let activeConnection: StoredConnection | null = null
+  let activePublicOrigin: string | null = null
   let startupConnectPromise: Promise<unknown> | null = null
 
   async function applyConnection(params: {
@@ -97,6 +130,7 @@ export function createStarterServer(options?: {
     const client = new RallyCryPartnerClient(params.apiBase, params.apiKey, options?.fetchImpl)
     const me = await client.getMe()
     const oidc = getOidcRuntimeState()
+    activePublicOrigin = params.publicOrigin.replace(/\/+$/, "")
 
     let embedOrigins = me.embedOrigins
     let ssoProvider: AppConnectionSsoStatus | null = null
@@ -104,12 +138,12 @@ export function createStarterServer(options?: {
 
     if (me.scopes.includes("app_connection:write")) {
       try {
-        const mergedOrigins = [...new Set([...me.embedOrigins, params.publicOrigin])]
+        const mergedOrigins = mergeEmbedOrigins(me.embedOrigins, activePublicOrigin)
         const registered = await client.updateAppConnection({
           embedOrigins: mergedOrigins,
           ssoProvider: {
             label: oidc.ssoLabel,
-            issuerUrl: `${params.publicOrigin}/partner-oauth`,
+            issuerUrl: `${activePublicOrigin}/partner-oauth`,
             clientId: oidc.clientId,
             clientSecret: oidc.clientSecret,
             enabled: true,
@@ -186,7 +220,7 @@ export function createStarterServer(options?: {
   )
 
   app.get("/health", (c) => c.json({ ok: true }))
-  app.route("/partner-oauth", createOidcRouter(options?.issuerOrigin))
+  app.route("/partner-oauth", createOidcRouter(() => options?.issuerOrigin ?? activePublicOrigin ?? undefined))
 
   app.get("/api/connection", async (c) => {
     if (startupConnectPromise) await startupConnectPromise

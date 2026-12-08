@@ -213,18 +213,25 @@ function renderConsentHtml(params: {
 </html>`
 }
 
-export function createOidcRouter(issuerBase?: string) {
+export function createOidcRouter(issuerBase?: string | (() => string | undefined)) {
   const oidc = new Hono()
 
-  const resolveIssuerBase = (reqUrl: string) => {
-    if (issuerBase) return issuerBase.replace(/\/$/, "")
+  const resolveIssuerBase = (reqUrl: string, headers: Headers) => {
+    const dynamicBase = typeof issuerBase === "function" ? issuerBase() : issuerBase
+    if (dynamicBase) return dynamicBase.replace(/\/$/, "")
     const hostHeader = process.env.PUBLIC_ORIGIN
     if (hostHeader) return hostHeader.replace(/\/$/, "")
+    const forwardedHost = headers.get("x-forwarded-host")?.split(",")[0]?.trim()
+    const forwardedProto = headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase()
+    if (forwardedHost && (forwardedProto === "https" || forwardedProto === "http")) {
+      const candidate = `${forwardedProto}://${forwardedHost}`
+      if (URL.canParse(candidate)) return new URL(candidate).origin
+    }
     return new URL(reqUrl).origin
   }
 
   oidc.get("/.well-known/openid-configuration", (c) => {
-    const base = `${resolveIssuerBase(c.req.url)}/partner-oauth`
+    const base = `${resolveIssuerBase(c.req.url, c.req.raw.headers)}/partner-oauth`
     return c.json({
       issuer: base,
       authorization_endpoint: `${base}/authorize`,
@@ -349,7 +356,7 @@ export function createOidcRouter(issuerBase?: string) {
       name: record.name,
       tier: record.tier,
     })
-    const issuer = `${resolveIssuerBase(c.req.url)}/partner-oauth`
+    const issuer = `${resolveIssuerBase(c.req.url, c.req.raw.headers)}/partner-oauth`
     const idToken = await new SignJWT({
       ...claims,
       ...(record.nonce ? { nonce: record.nonce } : {}),

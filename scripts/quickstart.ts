@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import { spawn } from "node:child_process"
+import { type ChildProcess, spawn } from "node:child_process"
 import { resolve } from "node:path"
 import { createInterface } from "node:readline/promises"
 import {
@@ -61,6 +61,24 @@ export function isLocalUrl(rawUrl: string): boolean {
   }
 }
 
+export function isEphemeralTunnelOrigin(origin: string): boolean {
+  try {
+    const hostname = new URL(origin).hostname.toLowerCase()
+    return (
+      hostname.endsWith(".trycloudflare.com") ||
+      hostname.endsWith(".ngrok-free.app") ||
+      hostname.endsWith(".ngrok.io")
+    )
+  } catch {
+    return false
+  }
+}
+
+export function extractTryCloudflareUrl(text: string): string | null {
+  const match = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/i)
+  return match ? match[0].toLowerCase() : null
+}
+
 export function resolveBrowserOpenCommand(url: string, platform: NodeJS.Platform = process.platform): string[] | null {
   if (platform === "darwin") return ["open", url]
   if (platform === "linux") return ["xdg-open", url]
@@ -117,6 +135,7 @@ async function askYesNo(
 interface QuickstartConfig {
   connectCode?: string
   publicOrigin?: string
+  apiBase?: string
   webBase?: string
   orgKey?: string
   inviteUrl?: string
@@ -124,12 +143,15 @@ interface QuickstartConfig {
 
 function configFromEnvMap(envMap: Record<string, string>): QuickstartConfig | null {
   const code = envMap.RC_CONNECT_CODE?.trim()
+  const rawPublicOrigin = envMap.PUBLIC_ORIGIN?.trim() || undefined
+  const publicOrigin = rawPublicOrigin && !isEphemeralTunnelOrigin(rawPublicOrigin) ? rawPublicOrigin : undefined
   if (code) {
     try {
       const decoded = decodeConnectionCode(code)
       return {
         connectCode: code,
-        publicOrigin: envMap.PUBLIC_ORIGIN?.trim() || undefined,
+        publicOrigin,
+        apiBase: decoded.apiBase,
         webBase: decoded.webBase,
         orgKey: decoded.orgKey,
         inviteUrl: decoded.inviteUrl,
@@ -151,7 +173,8 @@ function configFromEnvMap(envMap: Record<string, string>): QuickstartConfig | nu
     }
     return {
       connectCode: encodeConnectionCode(decoded),
-      publicOrigin: envMap.PUBLIC_ORIGIN?.trim() || undefined,
+      publicOrigin,
+      apiBase: decoded.apiBase,
       webBase: decoded.webBase,
       orgKey: decoded.orgKey,
       inviteUrl: decoded.inviteUrl,
@@ -245,25 +268,6 @@ async function promptFreshConfig(
         )
       }
 
-      let publicOrigin: string | undefined
-      if (!isLocalUrl(candidate.apiBase)) {
-        process.stdout.write(
-          "\nNote: Hosted Rally Cry servers require a public HTTPS URL to reach /partner-oauth during SSO callbacks.\n",
-        )
-        const originAnswer = (
-          await rl.question(
-            "Optional PUBLIC_ORIGIN (https://..., or press Enter to test discovery/theming on localhost first): ",
-          )
-        ).trim()
-        if (originAnswer) {
-          publicOrigin = originAnswer.replace(/\/+$/, "")
-        } else {
-          process.stdout.write(
-            "Tip: Expose localhost for OIDC callbacks anytime with: cloudflared tunnel --url http://localhost:4300\n",
-          )
-        }
-      }
-
       const finalConfig: DecodedConnectionConfig = {
         ...candidate,
         orgKey: me.organizationKey ?? candidate.orgKey,
@@ -273,14 +277,13 @@ async function promptFreshConfig(
         ENV_FILE_PATH,
         formatEnvFile({
           RC_CONNECT_CODE: connectCode,
-          PUBLIC_ORIGIN: publicOrigin,
         }),
         { mode: 0o600 },
       )
       process.stdout.write("Saved connection settings to .env.local\n")
       return {
         connectCode,
-        publicOrigin,
+        apiBase: finalConfig.apiBase,
         webBase: finalConfig.webBase,
         orgKey: finalConfig.orgKey,
         inviteUrl: finalConfig.inviteUrl,
@@ -290,9 +293,112 @@ async function promptFreshConfig(
         `Credential check failed: ${err instanceof Error ? err.message : String(err)}\n`,
       )
       const retry = await askYesNo(rl, "Retry setup? (No launches starter disconnected) [Y/n]: ", true)
-      if (!retry) return { webBase: candidate.webBase, orgKey: candidate.orgKey }
+      if (!retry) return { apiBase: candidate.apiBase, webBase: candidate.webBase, orgKey: candidate.orgKey }
     }
   }
+}
+
+async function startCloudflaredTunnel(localUrl: string): Promise<{ process: ChildProcess; publicOrigin: string }> {
+  return new Promise((resolveTunnel, rejectTunnel) => {
+    const child = spawn("cloudflared", ["tunnel", "--url", localUrl], {
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      child.kill("SIGTERM")
+      rejectTunnel(new Error("Timed out waiting for cloudflared tunnel URL after 20s."))
+    }, 20_000)
+
+    const onChunk = (chunk: Buffer) => {
+      if (settled) return
+      const found = extractTryCloudflareUrl(chunk.toString("utf8"))
+      if (!found) return
+      settled = true
+      clearTimeout(timer)
+      resolveTunnel({ process: child, publicOrigin: found })
+    }
+
+    child.stdout.on("data", onChunk)
+    child.stderr.on("data", onChunk)
+    child.on("error", (err) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      rejectTunnel(err)
+    })
+    child.on("exit", (code) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      rejectTunnel(new Error(`cloudflared exited with code ${String(code ?? "unknown")} before publishing a URL.`))
+    })
+  })
+}
+
+async function resolveRemotePublicOrigin(
+  rl: ReturnType<typeof createInterface>,
+  resolved: QuickstartConfig,
+): Promise<{ publicOrigin?: string; tunnelProcess?: ChildProcess }> {
+  if (resolved.publicOrigin) {
+    return { publicOrigin: resolved.publicOrigin }
+  }
+  if (!resolved.apiBase || isLocalUrl(resolved.apiBase)) {
+    return {}
+  }
+
+  process.stdout.write(
+    "\nHosted Rally Cry servers require a public HTTPS host origin for both iframe frame-ancestors and /partner-oauth OIDC.\n",
+  )
+
+  const cloudflaredPath = Bun.which("cloudflared")
+  if (cloudflaredPath) {
+    const startAuto = await askYesNo(
+      rl,
+      "Start automatic HTTPS tunnel via cloudflared so hosted Rally Cry can embed and run OIDC? [Y/n]: ",
+      true,
+    )
+    if (startAuto) {
+      try {
+        process.stdout.write("Launching cloudflared quick tunnel for http://localhost:4300...\n")
+        const started = await startCloudflaredTunnel("http://localhost:4300")
+        process.stdout.write(`Tunnel ready at ${started.publicOrigin}\n`)
+        return { publicOrigin: started.publicOrigin, tunnelProcess: started.process }
+      } catch (err) {
+        process.stdout.write(
+          `Automatic cloudflared tunnel failed (${err instanceof Error ? err.message : String(err)}).\n`,
+        )
+      }
+    }
+  } else {
+    process.stdout.write(
+      "cloudflared is not installed. Install with `brew install cloudflared` and expose localhost via:\n" +
+        "  cloudflared tunnel --url http://localhost:4300\n",
+    )
+  }
+
+  const originAnswer = (
+    await rl.question("Optional PUBLIC_ORIGIN (https://..., or press Enter for discovery-only on localhost): ")
+  ).trim()
+  if (!originAnswer) {
+    process.stdout.write(
+      "Tip: Expose localhost for embeds & OIDC anytime with: cloudflared tunnel --url http://localhost:4300\n",
+    )
+    return {}
+  }
+  const cleanOrigin = originAnswer.replace(/\/+$/, "")
+  if (resolved.connectCode && !isEphemeralTunnelOrigin(cleanOrigin)) {
+    writeFileSync(
+      ENV_FILE_PATH,
+      formatEnvFile({
+        RC_CONNECT_CODE: resolved.connectCode,
+        PUBLIC_ORIGIN: cleanOrigin,
+      }),
+      { mode: 0o600 },
+    )
+  }
+  return { publicOrigin: cleanOrigin }
 }
 
 async function runQuickstart(): Promise<void> {
@@ -304,6 +410,7 @@ async function runQuickstart(): Promise<void> {
   const rl = createInterface({ input: process.stdin, output: process.stdout })
 
   let resolved: QuickstartConfig | null = null
+  let tunnelProcess: ChildProcess | undefined
   try {
     if (!reconfigure && existsSync(ENV_FILE_PATH)) {
       const saved = configFromEnvMap(parseEnvFile(readFileSync(ENV_FILE_PATH, "utf8")))
@@ -322,10 +429,14 @@ async function runQuickstart(): Promise<void> {
       resolved = await promptFreshConfig(rl, noOpen)
     }
 
+    const remoteOrigin = await resolveRemotePublicOrigin(rl, resolved)
+    tunnelProcess = remoteOrigin.tunnelProcess
+    const publicOrigin = remoteOrigin.publicOrigin
+
     const childEnv: Record<string, string | undefined> = {
       ...process.env,
       ...(resolved.connectCode ? { RC_CONNECT_CODE: resolved.connectCode } : {}),
-      ...(resolved.publicOrigin ? { PUBLIC_ORIGIN: resolved.publicOrigin } : {}),
+      ...(publicOrigin ? { PUBLIC_ORIGIN: publicOrigin } : {}),
     }
 
     process.stdout.write("\nStarting partner backend (:4301) and Vite frontend (:4300)...\n")
@@ -341,6 +452,7 @@ async function runQuickstart(): Promise<void> {
     const shutdown = () => {
       backend.kill("SIGTERM")
       frontend.kill("SIGTERM")
+      tunnelProcess?.kill("SIGTERM")
     }
     process.on("SIGINT", () => {
       shutdown()
@@ -356,7 +468,10 @@ async function runQuickstart(): Promise<void> {
       waitForUrlReady("http://127.0.0.1:4300"),
     ])
 
-    const starterUrl = resolved.publicOrigin ?? "http://localhost:4300"
+    const starterUrl = publicOrigin ?? "http://localhost:4300"
+    if (publicOrigin && apiUp && uiUp) {
+      await waitForUrlReady(`${publicOrigin}/api/connection`, 30_000)
+    }
     if (apiUp && uiUp) {
       process.stdout.write(`\nStarter ready at ${starterUrl}\n`)
       if (!noOpen) {
@@ -396,6 +511,7 @@ async function runQuickstart(): Promise<void> {
       frontend.on("exit", onExit)
     })
   } finally {
+    tunnelProcess?.kill("SIGTERM")
     rl.close()
   }
 }

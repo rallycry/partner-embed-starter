@@ -3,12 +3,14 @@ import { describe, expect, it } from "bun:test"
 import {
   buildAdminApiKeysUrl,
   encodeConnectionCode,
+  extractTryCloudflareUrl,
   formatEnvFile,
+  isEphemeralTunnelOrigin,
   isLocalUrl,
   parseEnvFile,
   resolveBrowserOpenCommand,
 } from "../scripts/quickstart"
-import { createStarterServer } from "../server/index"
+import { createStarterServer, mergeEmbedOrigins } from "../server/index"
 import { buildTierClaims } from "../server/oidc"
 import { decodeConnectionCode, type FetchLike } from "../server/rallycryClient"
 
@@ -206,6 +208,20 @@ describe("Starter server real API integration", () => {
     const code = callbackUrl.searchParams.get("code") ?? ""
     expect(code.length).toBeGreaterThan(10)
   })
+
+  it("resolves forwarded tunnel issuer origin dynamically from headers and active connections", async () => {
+    const app = createStarterServer({ fetchImpl: async () => new Response("Not found", { status: 404 }) })
+    const res = await app.request("/partner-oauth/.well-known/openid-configuration", {
+      headers: {
+        "x-forwarded-proto": "https",
+        "x-forwarded-host": "tunnel-demo.trycloudflare.com",
+      },
+    })
+    expect(res.status).toBe(200)
+    const doc = (await res.json()) as { issuer: string; jwks_uri: string }
+    expect(doc.issuer).toBe("https://tunnel-demo.trycloudflare.com/partner-oauth")
+    expect(doc.jwks_uri).toBe("https://tunnel-demo.trycloudflare.com/partner-oauth/jwks.json")
+  })
 })
 
 describe("Quickstart CLI helpers", () => {
@@ -261,5 +277,40 @@ describe("Quickstart CLI helpers", () => {
       "",
       "http://localhost:4300",
     ])
+  })
+
+  it("extracts trycloudflare tunnel URLs, detects ephemeral origins, and caps merged embedOrigins", () => {
+    expect(
+      extractTryCloudflareUrl(
+        "2026-12-08T19:00:00Z INF +--- https://Example-Slug-123.trycloudflare.com ---+",
+      ),
+    ).toBe("https://example-slug-123.trycloudflare.com")
+    expect(extractTryCloudflareUrl("no tunnel url here")).toBeNull()
+
+    expect(isEphemeralTunnelOrigin("https://abc.trycloudflare.com")).toBe(true)
+    expect(isEphemeralTunnelOrigin("https://demo.ngrok-free.app")).toBe(true)
+    expect(isEphemeralTunnelOrigin("https://portal.partner.example")).toBe(false)
+
+    const merged = mergeEmbedOrigins(
+      [
+        "https://portal.partner.example",
+        "https://old-1.trycloudflare.com",
+        "https://old-2.trycloudflare.com",
+        "https://app-1.partner.example",
+        "https://app-2.partner.example",
+        "https://app-3.partner.example",
+        "https://app-4.partner.example",
+        "https://app-5.partner.example",
+        "https://app-6.partner.example",
+        "https://app-7.partner.example",
+        "https://app-8.partner.example",
+        "https://app-9.partner.example",
+      ],
+      "https://new-tunnel.trycloudflare.com",
+    )
+    expect(merged.length).toBe(10)
+    expect(merged).not.toContain("https://old-1.trycloudflare.com")
+    expect(merged).not.toContain("https://old-2.trycloudflare.com")
+    expect(merged[merged.length - 1]).toBe("https://new-tunnel.trycloudflare.com")
   })
 })
