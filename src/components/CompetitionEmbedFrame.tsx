@@ -55,6 +55,8 @@ export function CompetitionEmbedFrame({
     url.searchParams.set("bg", theme.bg)
     url.searchParams.set("radius", String(theme.radius))
     url.searchParams.set("glass", String(theme.glass))
+    url.searchParams.set("fontHeading", theme.fontHeading)
+    url.searchParams.set("fontBody", theme.fontBody)
     if (theme.hideBranding) url.searchParams.set("hideBranding", "1")
     return url.toString()
   }, [competition.id, targetOrgKey, webBase])

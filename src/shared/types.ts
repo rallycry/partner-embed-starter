@@ -9,6 +9,8 @@ export interface EmbedTheme {
   bg: string
   radius: number
   glass: number
+  fontHeading: string
+  fontBody: string
   hideBranding: boolean
 }
 

@@ -27,6 +27,18 @@ interface InspectorDrawerProps {
   messageLog: PostMessageLogEntry[]
 }
 
+const EMBED_FONT_OPTIONS = [
+  "Inter",
+  "Poppins",
+  "Manrope",
+  "Plus Jakarta Sans",
+  "Space Grotesk",
+  "DM Sans",
+  "Outfit",
+  "Sora",
+  "IBM Plex Sans",
+] as const
+
 export function InspectorDrawer({
   open,
   onClose,
@@ -51,7 +63,16 @@ export function InspectorDrawer({
 
 iframe.contentWindow.postMessage({
   type: "rc:embed:theme",
-  theme: { mode: "${theme.mode}", primary: "${theme.primary}", bg: "${theme.bg}", radius: ${String(theme.radius)} }
+  theme: {
+    mode: "${theme.mode}",
+    primary: "${theme.primary}",
+    secondary: "${theme.secondary}",
+    bg: "${theme.bg}",
+    radius: ${String(theme.radius)},
+    glass: ${String(theme.glass)},
+    fontHeading: "${theme.fontHeading}",
+    fontBody: "${theme.fontBody}"
+  }
 }, rcOrigin);
 
 iframe.contentWindow.postMessage({
@@ -71,7 +92,7 @@ iframe.contentWindow.postMessage({
         <strong>Integration controls</strong>
         <button
           type="button"
-          className="tonal-btn"
+          className="tonal-btn compact"
           onClick={onClose}
           aria-label="Close inspector"
           data-testid="close-inspector-btn"
@@ -112,6 +133,21 @@ iframe.contentWindow.postMessage({
               </select>
             </label>
             <label className="field-label">
+              Font family
+              <select
+                className="select-input"
+                value={theme.fontBody}
+                onChange={(e) => onThemeChange({ fontHeading: e.target.value, fontBody: e.target.value })}
+                data-testid="theme-font-select"
+              >
+                {EMBED_FONT_OPTIONS.map((font) => (
+                  <option key={font} value={font}>
+                    {font}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field-label">
               Primary hex
               <input
                 className="text-input"
@@ -122,12 +158,23 @@ iframe.contentWindow.postMessage({
               />
             </label>
             <label className="field-label">
+              Secondary hex
+              <input
+                className="text-input"
+                type="text"
+                value={theme.secondary}
+                onChange={(e) => onThemeChange({ secondary: e.target.value })}
+                data-testid="theme-secondary-input"
+              />
+            </label>
+            <label className="field-label">
               Background hex
               <input
                 className="text-input"
                 type="text"
                 value={theme.bg}
                 onChange={(e) => onThemeChange({ bg: e.target.value })}
+                data-testid="theme-bg-input"
               />
             </label>
             <label className="field-label">
@@ -141,6 +188,17 @@ iframe.contentWindow.postMessage({
               />
             </label>
           </div>
+          <label className="field-label">
+            Glass opacity ({theme.glass.toFixed(2)})
+            <input
+              type="range"
+              min={0.5}
+              max={1}
+              step={0.02}
+              value={theme.glass}
+              onChange={(e) => onThemeChange({ glass: Number(e.target.value) })}
+            />
+          </label>
         </section>
 
         <section className="inspector-block">

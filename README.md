@@ -161,10 +161,10 @@ Each record includes `id`, `name`, `state`, `organizationKey`, `organizationName
 Load the iframe with `?noLayout=1&embed=1` plus initial theme tokens:
 
 ```text
-https://<webBase>/<organizationKey>/competition/<competitionId>?noLayout=1&embed=1&mode=dark&primary=%232563eb&secondary=%2338bdf8&bg=%230b1120&radius=10&glass=0.88
+https://<webBase>/<organizationKey>/competition/<competitionId>?noLayout=1&embed=1&mode=dark&primary=%235da9e9&secondary=%23365570&bg=%23171a1c&radius=12&glass=0.86&fontHeading=Inter&fontBody=Inter
 ```
 
-Supported URL parameters: `noLayout=1&embed=1` (required), `mode` (`dark` | `light`), `primary`, `secondary`, `bg` (hex strings), `radius` (`0`–`24`), `glass` (`0.5`–`1`), and `hideBranding=1`. Add `allow="clipboard-write"` on the `<iframe>` so invite-copy actions inside competitions work cleanly.
+Supported URL parameters: `noLayout=1&embed=1` (required), `mode` (`dark` | `light`), `primary`, `secondary`, `bg` (hex strings), `radius` (`0`–`24`), `glass` (`0.5`–`1`), `fontHeading`, `fontBody` (theme font names such as `Inter`, `Poppins`, `Manrope`, `Plus Jakarta Sans`, `Space Grotesk`), and `hideBranding=1`. Add `allow="clipboard-write"` on the `<iframe>` so invite-copy actions inside competitions work cleanly.
 
 Always check both `event.origin === new URL(webBase).origin` and `event.source === iframe.contentWindow` before handling messages (`src/components/CompetitionEmbedFrame.tsx`).
 
@@ -172,7 +172,7 @@ Always check both `event.origin === new URL(webBase).origin` and `event.source =
 
 | Type | Payload | Behavior |
 | --- | --- | --- |
-| `rc:embed:theme` | `{ type: "rc:embed:theme", theme: { mode, primary, secondary, bg, radius, glass, hideBranding } }` | Updates theme tokens live without reloading the iframe |
+| `rc:embed:theme` | `{ type: "rc:embed:theme", theme: { mode, primary, secondary, bg, radius, glass, fontHeading, fontBody, hideBranding } }` | Updates theme tokens live without reloading the iframe |
 | `rc:embed:auth:sso` | `{ type: "rc:embed:auth:sso", orgKey? }` | Begins OIDC + PKCE sign-in inside the iframe using your org's registered SSO provider |
 | `rc:embed:session:reset` | `{ type: "rc:embed:session:reset" }` | Clears the Rally Cry session inside the iframe (call before switching logged-in players on shared PCs/kiosks) |
 

@@ -8,12 +8,29 @@ interface CompetitionDiscoveryProps {
   competitions: PartnerCompetitionSummary[]
   search: string
   onSearchChange: (value: string) => void
+  stateFilter: string
+  gameFilter: string
+  onGameFilterChange: (value: string) => void
+  sortBy: "featured" | "name"
+  onSortByChange: (value: "featured" | "name") => void
   orgFilter: string
   onOrgFilterChange: (value: string) => void
   linkedOrganizations: LinkedOrganization[]
   ownOrgKey: string | null
   ownOrgName: string | null
   onSelectCompetition: (competition: PartnerCompetitionSummary) => void
+}
+
+function artworkFor(comp: PartnerCompetitionSummary): string | null {
+  return comp.bannerImage || comp.cardImage || comp.game?.image || null
+}
+
+function formatStateLabel(state: string): string {
+  return state
+    .toLowerCase()
+    .split("_")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ")
 }
 
 export function CompetitionDiscovery({
@@ -23,11 +40,11 @@ export function CompetitionDiscovery({
   competitions,
   search,
   onSearchChange,
-  orgFilter,
-  onOrgFilterChange,
-  linkedOrganizations,
-  ownOrgKey,
-  ownOrgName,
+  stateFilter,
+  gameFilter,
+  onGameFilterChange,
+  sortBy,
+  onSortByChange,
   onSelectCompetition,
 }: CompetitionDiscoveryProps) {
   if (!connected) {
@@ -36,65 +53,90 @@ export function CompetitionDiscovery({
         <Trophy size={32} className="muted-icon" />
         <h2>Connect a Rally Cry sandbox</h2>
         <p>
-          Paste an <code>rc_connect_</code> setup code above to verify credentials, register your
-          origin and OIDC issuer, and list linked tournaments.
+          Paste an <code>rc_connect_</code> setup code above to verify credentials, register your origin and OIDC
+          issuer, and list linked tournaments.
         </p>
       </div>
     )
   }
 
-  const orgOptions: { key: string; label: string }[] = [
-    ...(ownOrgKey ? [{ key: ownOrgKey, label: ownOrgName ?? ownOrgKey }] : []),
-    ...linkedOrganizations
-      .filter((org): org is LinkedOrganization & { key: string } => Boolean(org.key))
-      .map((org) => ({ key: org.key, label: org.name ?? org.key })),
-  ]
+  const gameOptions = Array.from(
+    new Map(
+      competitions
+        .filter((comp): comp is PartnerCompetitionSummary & { game: NonNullable<PartnerCompetitionSummary["game"]> } =>
+          Boolean(comp.game?.name),
+        )
+        .map((comp) => [String(comp.game.id), { id: String(comp.game.id), name: comp.game.name ?? "Game" }]),
+    ).values(),
+  )
+
+  const filtered = competitions.filter((comp) => {
+    if (stateFilter && comp.state !== stateFilter) return false
+    if (gameFilter && String(comp.game?.id ?? "") !== gameFilter) return false
+    return true
+  })
+
+  const sorted =
+    sortBy === "name"
+      ? [...filtered].sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""))
+      : filtered
+
+  const showHero = sorted.length > 0 && !search.trim() && !gameFilter
+  const featured = showHero ? sorted[0] : null
+  const gridItems = featured ? sorted.slice(1) : sorted
 
   return (
     <div className="discovery-view">
-      <div className="section-header">
-        <div>
-          <h1 className="section-title">Competitions</h1>
-          <p className="section-subtitle">
-            Fetched live from <code>/developer/v1/competitions</code> across your linked organizations.
-          </p>
-        </div>
-        <div className="filter-bar">
-          <div className="search-wrap">
-            <Search size={14} className="search-icon" />
-            <input
-              className="search-input"
-              type="search"
-              placeholder="Search competitions"
-              data-testid="discovery-search"
-              value={search}
-              onChange={(e) => onSearchChange(e.target.value)}
-            />
-          </div>
+      <div className="discovery-hero-head">
+        <h1 className="discovery-headline">
+          Discover {String(sorted.length)} {sorted.length === 1 ? "competition" : "competitions"} available
+        </h1>
+        <div className="search-wrap centered">
+          <Search size={15} className="search-icon" />
+          <input
+            className="search-input"
+            type="search"
+            placeholder="Search competition"
+            data-testid="discovery-search"
+            value={search}
+            onChange={(e) => onSearchChange(e.target.value)}
+          />
         </div>
       </div>
 
-      {orgOptions.length > 0 ? (
-        <div className="chip-row">
+      <div className="game-strip-bar">
+        <div className="game-strip" role="tablist" aria-label="Filter by game">
           <button
-            className={`chip${orgFilter === "" ? " active" : ""}`}
-            onClick={() => onOrgFilterChange("")}
-            data-testid="org-filter-all"
+            type="button"
+            className={`game-pill${gameFilter === "" ? " active" : ""}`}
+            onClick={() => onGameFilterChange("")}
           >
-            All linked organizations
+            All Games
           </button>
-          {orgOptions.map((org) => (
+          {gameOptions.map((game) => (
             <button
-              key={org.key}
-              className={`chip${orgFilter === org.key ? " active" : ""}`}
-              onClick={() => onOrgFilterChange(org.key)}
-              data-testid={`org-filter-${org.key}`}
+              key={game.id}
+              type="button"
+              className={`game-pill${gameFilter === game.id ? " active" : ""}`}
+              onClick={() => onGameFilterChange(game.id)}
             >
-              {org.label}
+              {game.name}
             </button>
           ))}
         </div>
-      ) : null}
+
+        <label className="sort-inline">
+          <span>Sort by:</span>
+          <select
+            className="sort-select"
+            value={sortBy}
+            onChange={(e) => onSortByChange(e.target.value as "featured" | "name")}
+          >
+            <option value="featured">Featured</option>
+            <option value="name">Name</option>
+          </select>
+        </label>
+      </div>
 
       {error ? (
         <div className="error-banner" role="alert">
@@ -105,35 +147,89 @@ export function CompetitionDiscovery({
       {loading ? (
         <div className="comp-grid">
           {Array.from({ length: 3 }).map((_, idx) => (
-            <div key={idx} className="comp-tile skeleton" />
+            <div key={idx} className="comp-card skeleton" />
           ))}
         </div>
-      ) : competitions.length === 0 ? (
+      ) : sorted.length === 0 ? (
         <div className="empty-state">
           <p>No active listed competitions matched your filter.</p>
         </div>
       ) : (
-        <div className="comp-grid" data-testid="competition-list">
-          {competitions.map((comp) => (
+        <div className="discovery-results" data-testid="competition-list">
+          {featured ? (
             <button
-              key={comp.id}
               type="button"
-              className="comp-tile"
-              data-testid={`comp-card-${String(comp.id)}`}
-              onClick={() => onSelectCompetition(comp)}
+              className="featured-comp-card"
+              data-testid={`comp-card-${String(featured.id)}`}
+              onClick={() => onSelectCompetition(featured)}
             >
-              <div className="comp-tile-top">
-                <span className="pill">{comp.organizationName ?? comp.organizationKey ?? "Org"}</span>
-                <span className="pill subtle">{comp.state}</span>
+              <div className="featured-art">
+                {artworkFor(featured) ? (
+                  <img src={artworkFor(featured)!} alt={featured.name ?? "Competition banner"} />
+                ) : (
+                  <div className="art-fallback">
+                    <Trophy size={32} />
+                  </div>
+                )}
               </div>
-              <div className="comp-tile-title">{comp.name ?? `Competition #${String(comp.id)}`}</div>
-              {comp.game?.name ? <div className="comp-tile-meta">{comp.game.name}</div> : null}
-              <div className="comp-tile-footer">
-                <span>Open single-page embed</span>
-                <ChevronRight size={15} />
+              <div className="featured-body">
+                <h2 className="featured-title">{featured.name ?? `Competition #${String(featured.id)}`}</h2>
+                <div className="comp-meta-line">
+                  <span>{formatStateLabel(featured.state)}</span>
+                  {featured.game?.name ? <span>{featured.game.name}</span> : null}
+                </div>
+                <p className="featured-desc">
+                  {featured.description?.trim() ||
+                    "Open the embedded single-page tournament experience with live brackets, registration, and OIDC sign-in."}
+                </p>
+                <div className="featured-foot">
+                  <span className="pill">{featured.organizationName ?? featured.organizationKey ?? "Org"}</span>
+                  <span className="open-cue">
+                    Open single-page embed <ChevronRight size={14} />
+                  </span>
+                </div>
               </div>
             </button>
-          ))}
+          ) : null}
+
+          {gridItems.length > 0 ? (
+            <div className="comp-grid">
+              {gridItems.map((comp) => {
+                const art = artworkFor(comp)
+                return (
+                  <button
+                    key={comp.id}
+                    type="button"
+                    className="comp-card"
+                    data-testid={`comp-card-${String(comp.id)}`}
+                    onClick={() => onSelectCompetition(comp)}
+                  >
+                    <div className="comp-card-media">
+                      {art ? (
+                        <img src={art} alt={comp.name ?? "Competition cover"} />
+                      ) : (
+                        <div className="art-fallback">
+                          <Trophy size={26} />
+                        </div>
+                      )}
+                      <span className="media-pill">{comp.organizationName ?? comp.organizationKey ?? "Org"}</span>
+                    </div>
+                    <div className="comp-card-body">
+                      <div className="comp-meta-line">
+                        <span>{formatStateLabel(comp.state)}</span>
+                        {comp.game?.name ? <span>{comp.game.name}</span> : null}
+                      </div>
+                      <div className="comp-card-title">{comp.name ?? `Competition #${String(comp.id)}`}</div>
+                      <div className="comp-card-foot">
+                        <span>Open embed</span>
+                        <ChevronRight size={14} />
+                      </div>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          ) : null}
         </div>
       )}
     </div>
