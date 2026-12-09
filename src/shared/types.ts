@@ -50,6 +50,7 @@ export interface AppConnectionSsoStatus {
 }
 
 export interface ConnectionStatus {
+  hosted?: boolean
   connected: boolean
   apiBase: string
   webBase: string

@@ -1,0 +1,24 @@
+{
+  "name": "ggcircuit-partner-demo",
+  "account_id": "22f706a7d35f32d7641830b4c0041978",
+  "main": "server/hosted.ts",
+  "compatibility_date": "2026-12-09",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "ggcircuit-demo.rallycry.gg", "custom_domain": true },
+    { "pattern": "ggcircuit-demo.rallycry.gg/*", "zone_name": "rallycry.gg" }
+  ],
+  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": true },
+  "vars": {
+    "PUBLIC_ORIGIN": "https://ggcircuit-demo.rallycry.gg",
+    "RC_API_BASE": "https://api.dev.rallycry.gg",
+    "RC_WEB_BASE": "https://dev.rallycry.gg",
+    "RC_ORG_KEY": "ggcircuit"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "DEMO", "class_name": "HostedDemo" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["HostedDemo"] }]
+}

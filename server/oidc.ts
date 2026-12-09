@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { Hono } from "hono"
 import { ensureOidcClientSecret } from "./localEnv"
-import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from "jose"
+import { exportJWK, generateKeyPair, importJWK, SignJWT, type CryptoKey, type JWK } from "jose"
 
 interface Claims {
   sub: string
@@ -17,19 +17,42 @@ interface Authorization extends Timed {
   state: string
   codeChallenge: string
   nonce: string
-  scopes: Set<string>
+  scopes: string[]
 }
 
 interface Timed {
   expiresAt: number
 }
 
-function remember<T extends Timed>(records: Map<string, T>, record: T) {
-  for (const [key, value] of records) {
-    if (value.expiresAt <= Date.now()) records.delete(key)
+export interface OidcRecordStore<T extends Timed> {
+  put(key: string, record: T): Promise<void>
+  read(key: string): Promise<T | undefined>
+  take(key: string): Promise<T | undefined>
+}
+
+function memoryStore<T extends Timed>(): OidcRecordStore<T> {
+  const records = new Map<string, T>()
+  return {
+    async put(key, record) {
+      for (const [id, value] of records) {
+        if (value.expiresAt <= Date.now()) records.delete(id)
+      }
+      records.set(key, record)
+    },
+    async read(key) {
+      return records.get(key)
+    },
+    async take(key) {
+      const record = records.get(key)
+      records.delete(key)
+      return record
+    },
   }
+}
+
+async function remember<T extends Timed>(store: OidcRecordStore<T>, record: T) {
   const key = randomBytes(24).toString("base64url")
-  records.set(key, record)
+  await store.put(key, record)
   return key
 }
 
@@ -42,20 +65,18 @@ const runtimeState = {
   ssoLabel: process.env.PARTNER_SSO_LABEL ?? "Partner SSO",
 }
 
-async function getSigningKeys() {
-  if (!keyPairPromise) {
-    keyPairPromise = (async () => {
-      const pair = await generateKeyPair("RS256", { extractable: true })
-      const jwk = await exportJWK(pair.publicKey)
-      const kid = `partner-${createHash("sha256").update(JSON.stringify(jwk)).digest("hex").slice(0, 12)}`
-      return {
-        privateKey: pair.privateKey,
-        kid,
-        publicJwk: { ...jwk, kid, alg: "RS256", use: "sig" },
-      }
-    })()
+async function createSigningKeys(configuredKey?: JWK) {
+  const privateKey = configuredKey
+    ? await importJWK(configuredKey, "RS256") as CryptoKey
+    : (await generateKeyPair("RS256", { extractable: true })).privateKey
+  const { kty, n, e } = configuredKey ?? await exportJWK(privateKey)
+  const jwk = { kty, n, e }
+  const kid = `partner-${createHash("sha256").update(JSON.stringify(jwk)).digest("hex").slice(0, 12)}`
+  return {
+    privateKey,
+    kid,
+    publicJwk: { ...jwk, kid, alg: "RS256", use: "sig" },
   }
-  return keyPairPromise
 }
 
 export function getOidcRuntimeState() {
@@ -97,7 +118,7 @@ function readTokenClientCredentials(authHeader: string | undefined, body: URLSea
   }
 }
 
-function renderConsentHtml(requestId: string, scopes: ReadonlySet<string>): string {
+function renderConsentHtml(requestId: string, scopes: string[], ssoLabel: string): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -136,7 +157,7 @@ function renderConsentHtml(requestId: string, scopes: ReadonlySet<string>): stri
 <body>
   <main>
     <h1>Connect to Rally Cry</h1>
-    <p>${escapeHtml(runtimeState.ssoLabel)} will create a fresh test player for this sign-in. Choose what Rally Cry can receive.</p>
+    <p>${escapeHtml(ssoLabel)} will create a fresh test player for this sign-in. Choose what Rally Cry can receive.</p>
     <form method="post" action="/partner-oauth/approve" autocomplete="off">
       <input type="hidden" name="request" value="${requestId}">
       <fieldset>
@@ -144,11 +165,11 @@ function renderConsentHtml(requestId: string, scopes: ReadonlySet<string>): stri
         <div class="required">Demo account ID <small>Required</small></div>
         <p class="detail">Rally Cry uses this ID to recognize your player during this session.</p>
       </fieldset>
-      ${scopes.has("profile") || scopes.has("email") ? `<fieldset>
+      ${scopes.includes("profile") || scopes.includes("email") ? `<fieldset>
         <legend>Optional information</legend>
         <div class="choices">
-          ${scopes.has("profile") ? '<label><input type="checkbox" name="handle" value="on"> Demo username</label><label><input type="checkbox" name="name" value="on"> Demo display name</label>' : ""}
-          ${scopes.has("email") ? '<label><input type="checkbox" name="email" value="on"> Demo email address</label>' : ""}
+          ${scopes.includes("profile") ? '<label><input type="checkbox" name="handle" value="on"> Demo username</label><label><input type="checkbox" name="name" value="on"> Demo display name</label>' : ""}
+          ${scopes.includes("email") ? '<label><input type="checkbox" name="email" value="on"> Demo email address</label>' : ""}
         </div>
         <p class="detail">These values are generated for the demo. You can leave every box unchecked.</p>
       </fieldset>` : ""}
@@ -162,11 +183,27 @@ function renderConsentHtml(requestId: string, scopes: ReadonlySet<string>): stri
 </html>`
 }
 
-export function createOidcRouter(issuerBase?: string | (() => string | undefined), redirectUri?: () => string | null | undefined) {
+export function createOidcRouter(
+  issuerBase?: string | (() => string | undefined),
+  redirectUri?: () => string | null | undefined,
+  options?: {
+    runtime: ReturnType<typeof getOidcRuntimeState>
+    signingKey: JWK
+    createStore: <T extends Timed>(namespace: string) => OidcRecordStore<T>
+  },
+) {
   const oidc = new Hono()
-  const requests = new Map<string, Authorization>()
-  const authCodes = new Map<string, Authorization & { claims: Claims }>()
-  const accessTokens = new Map<string, Timed & { claims: Claims }>()
+  const runtime = options?.runtime ?? runtimeState
+  const createStore = options?.createStore ?? memoryStore
+  const requests = createStore<Authorization>("request")
+  const authCodes = createStore<Authorization & { claims: Claims }>("code")
+  const accessTokens = createStore<Timed & { claims: Claims }>("token")
+  let hostedKeys: ReturnType<typeof createSigningKeys> | undefined
+
+  function getSigningKeys() {
+    if (options) return hostedKeys ??= createSigningKeys(options.signingKey)
+    return keyPairPromise ??= createSigningKeys()
+  }
 
   oidc.use("*", async (c, next) => {
     await next()
@@ -209,33 +246,32 @@ export function createOidcRouter(issuerBase?: string | (() => string | undefined
     return c.json({ keys: [publicJwk] })
   })
 
-  oidc.get("/authorize", (c) => {
+  oidc.get("/authorize", async (c) => {
     const clientId = c.req.query("client_id")
     const callback = c.req.query("redirect_uri")
     const state = c.req.query("state")
     const nonce = c.req.query("nonce") ?? ""
     const codeChallenge = c.req.query("code_challenge")
-    const scopes = new Set(c.req.query("scope")?.split(/\s+/))
+    const scopes = c.req.query("scope")?.split(/\s+/) ?? []
 
     if (
-      clientId !== runtimeState.clientId || !callback || callback !== redirectUri?.() ||
-      !state || !codeChallenge || !/^[\w-]{43}$/.test(codeChallenge) || !scopes.has("openid") ||
+      clientId !== runtime.clientId || !callback || callback !== redirectUri?.() ||
+      !state || !codeChallenge || !/^[\w-]{43}$/.test(codeChallenge) || !scopes.includes("openid") ||
       c.req.query("response_type") !== "code" || c.req.query("code_challenge_method") !== "S256"
     ) {
       return c.json({ error: "invalid_request", message: "Invalid OIDC authorization parameters." }, 400)
     }
 
-    const requestId = remember(requests, {
+    const requestId = await remember(requests, {
       clientId, redirectUri: callback, state, nonce, codeChallenge, scopes, expiresAt: Date.now() + 300_000,
     })
-    return c.html(renderConsentHtml(requestId, scopes))
+    return c.html(renderConsentHtml(requestId, scopes, runtime.ssoLabel))
   })
 
   oidc.post("/approve", async (c) => {
     const form = await c.req.parseBody()
     const requestId = typeof form.request === "string" ? form.request : ""
-    const request = requests.get(requestId)
-    requests.delete(requestId)
+    const request = await requests.take(requestId)
     if (!request || request.expiresAt <= Date.now()) {
       return c.json({ error: "invalid_request", message: "Start sign-in again to get a new consent screen." }, 400)
     }
@@ -249,16 +285,16 @@ export function createOidcRouter(issuerBase?: string | (() => string | undefined
 
     const id = randomBytes(10).toString("hex")
     const claims: Claims = { sub: `demo-${id}` }
-    if (request.scopes.has("profile")) {
+    if (request.scopes.includes("profile")) {
       if (form.handle === "on") claims.preferred_username = `demo_${id}`
       if (form.name === "on") claims.name = `Demo Player ${id.slice(0, 6).toUpperCase()}`
     }
-    if (request.scopes.has("email") && form.email === "on") {
+    if (request.scopes.includes("email") && form.email === "on") {
       claims.email = `demo-${id}@partner.example`
       claims.email_verified = true
     }
 
-    const code = remember(authCodes, { ...request, claims, expiresAt: Date.now() + 300_000 })
+    const code = await remember(authCodes, { ...request, claims, expiresAt: Date.now() + 300_000 })
     target.searchParams.set("code", code)
     return c.redirect(target.toString(), 303)
   })
@@ -271,8 +307,7 @@ export function createOidcRouter(issuerBase?: string | (() => string | undefined
     const redirectUri = body.get("redirect_uri") ?? ""
     const { clientId, clientSecret } = readTokenClientCredentials(c.req.header("authorization"), body)
 
-    const record = authCodes.get(code)
-    authCodes.delete(code)
+    const record = await authCodes.take(code)
 
     if (!record || record.expiresAt < Date.now()) {
       return c.json({ error: "invalid_grant", error_description: "Code is invalid or expired." }, 400)
@@ -280,7 +315,7 @@ export function createOidcRouter(issuerBase?: string | (() => string | undefined
     if (
       record.redirectUri !== redirectUri ||
       record.clientId !== clientId ||
-      !secretEquals(runtimeState.clientSecret, clientSecret)
+      !secretEquals(runtime.clientSecret, clientSecret)
     ) {
       return c.json({ error: "invalid_client", error_description: "Client authentication failed." }, 401)
     }
@@ -305,7 +340,7 @@ export function createOidcRouter(issuerBase?: string | (() => string | undefined
       .setExpirationTime("10m")
       .sign(privateKey)
 
-    const accessToken = remember(accessTokens, { claims, expiresAt: Date.now() + 600_000 })
+    const accessToken = await remember(accessTokens, { claims, expiresAt: Date.now() + 600_000 })
 
     return c.json({
       token_type: "Bearer",
@@ -315,10 +350,10 @@ export function createOidcRouter(issuerBase?: string | (() => string | undefined
     })
   })
 
-  oidc.get("/userinfo", (c) => {
+  oidc.get("/userinfo", async (c) => {
     const auth = c.req.header("authorization") ?? ""
     const token = auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : ""
-    const record = accessTokens.get(token)
+    const record = await accessTokens.read(token)
     if (!record || record.expiresAt <= Date.now()) {
       return c.json({ error: "invalid_token" }, 401)
     }
