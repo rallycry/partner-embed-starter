@@ -160,6 +160,8 @@ Always check both `event.origin === new URL(webBase).origin` and `event.source =
 
 Add `fitContent=1` when the host owns scrolling. Size the iframe to its reported content height and send the distance from the iframe’s top and bottom to the visible portion of the host’s scroll container. The embed uses those insets to place dialogs on screen.
 
+Set the iframe element’s CSS `color-scheme` to the same light or dark mode sent in the theme. This lets the host background show through instead of the browser painting a default iframe canvas.
+
 **Host -> Embed (`iframe.contentWindow.postMessage`)**
 
 | Type | Payload | Behavior |

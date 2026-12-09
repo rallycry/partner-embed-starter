@@ -250,7 +250,7 @@ export function CompetitionEmbedFrame({
           title={competition.name ?? "Rally Cry competition"}
           src={initialEmbedSrc}
           className={!ready && !showFrameFallback ? "embed-frame-loading" : undefined}
-          style={ready && contentHeight ? { height: contentHeight } : undefined}
+          style={{ colorScheme: theme.mode, height: ready ? contentHeight : undefined }}
           onLoad={() => {
             lastSentTheme.current = null
           }}
