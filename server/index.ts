@@ -10,6 +10,7 @@ import {
 import { decodeConnectionCode, RallyCryApiError, RallyCryPartnerClient, type FetchLike } from "./rallycryClient"
 
 const PORT = Number(process.env.PORT ?? (process.env.NODE_ENV === "production" ? "4300" : "4301"))
+const LAUNCHER_RENEWAL_MS = 5 * 60 * 1000
 
 interface StoredConnection {
   apiBase: string
@@ -79,11 +80,27 @@ function buildStatus(connection: StoredConnection | null): ConnectionStatus {
 export function createStarterServer(options?: {
   issuerOrigin?: string
   fetchImpl?: FetchLike
+  launcherRenewalMs?: number
 }) {
   const app = new Hono<{ Bindings: Bun.Server<unknown> }>()
   let activeConnection: StoredConnection | null = null
   let activePublicOrigin: string | null = null
   let startupConnectPromise: Promise<unknown> | null = null
+  let renewalTimer: ReturnType<typeof setInterval> | null = null
+  let pendingRenewal: Promise<void> | null = null
+  let connectionChange: Promise<unknown> = Promise.resolve()
+
+  function queueConnectionChange<T>(change: () => Promise<T>): Promise<T> {
+    const next = connectionChange.then(change)
+    connectionChange = next.catch(() => undefined)
+    return next
+  }
+
+  async function stopRenewingLauncher() {
+    if (renewalTimer !== null) clearInterval(renewalTimer)
+    renewalTimer = null
+    await pendingRenewal
+  }
 
   async function applyConnection(params: {
     apiBase: string
@@ -96,33 +113,8 @@ export function createStarterServer(options?: {
     const client = new RallyCryPartnerClient(params.apiBase, params.apiKey, options?.fetchImpl)
     const me = await client.getMe()
     const oidc = getOidcRuntimeState()
-    activePublicOrigin = params.publicOrigin.replace(/\/+$/, "")
-
-    let embedOrigins = me.embedOrigins
-    let ssoProvider: AppConnectionSsoStatus | null = null
-    let registrationError: string | null = null
-
-    if (me.scopes.includes("app_connection:write")) {
-      try {
-        const registration = await client.registerLauncher({
-          origin: activePublicOrigin,
-          label: oidc.ssoLabel,
-          clientId: oidc.clientId,
-          clientSecret: oidc.clientSecret,
-        })
-        embedOrigins = registration.embedOrigins
-        ssoProvider = registration.ssoProvider
-      } catch (err) {
-        const message = err instanceof RallyCryApiError
-          ? `${err.code}: ${err.message}`
-          : err instanceof Error ? err.message : "Failed to register app connection."
-        registrationError = message.replaceAll(params.apiKey, "[redacted]").replaceAll(oidc.clientSecret, "[redacted]")
-      }
-    } else {
-      registrationError = "API key lacks app_connection:write; register embed origins and SSO manually."
-    }
-
-    activeConnection = {
+    const publicOrigin = params.publicOrigin.replace(/\/+$/, "")
+    const connection: StoredConnection = {
       apiBase: params.apiBase.replace(/\/+$/, ""),
       webBase: params.webBase.replace(/\/+$/, ""),
       apiKey: params.apiKey,
@@ -130,12 +122,37 @@ export function createStarterServer(options?: {
       orgName: me.organizationName ?? null,
       inviteUrl: params.inviteUrl ?? null,
       scopes: me.scopes,
-      embedOrigins,
+      embedOrigins: me.embedOrigins,
       linkedOrganizations: me.linkedOrganizations,
-      ssoProvider,
-      registrationError,
+      ssoProvider: null,
+      registrationError: null,
     }
-    return activeConnection
+    const launcher = { origin: publicOrigin, label: oidc.ssoLabel, clientId: oidc.clientId, clientSecret: oidc.clientSecret }
+    const register = async () => {
+      try {
+        const registration = await client.registerLauncher(launcher)
+        connection.embedOrigins = [registration.origin]
+        connection.ssoProvider = registration.ssoProvider
+        connection.registrationError = null
+      } catch (err) {
+        const message = err instanceof RallyCryApiError
+          ? `${err.code}: ${err.message}`
+          : err instanceof Error ? err.message : "Failed to register app connection."
+        connection.registrationError = message.replaceAll(params.apiKey, "[redacted]").replaceAll(launcher.clientSecret, "[redacted]")
+      }
+    }
+    await stopRenewingLauncher()
+    if (me.scopes.includes("app_connection:write")) {
+      await register()
+      renewalTimer = setInterval(() => {
+        pendingRenewal ??= register().finally(() => { pendingRenewal = null })
+      }, options?.launcherRenewalMs ?? LAUNCHER_RENEWAL_MS).unref()
+    } else {
+      connection.registrationError = "API key lacks app_connection:write; register embed origins and SSO manually."
+    }
+    activePublicOrigin = publicOrigin
+    activeConnection = connection
+    return connection
   }
 
   if (!options?.fetchImpl) {
@@ -162,7 +179,7 @@ export function createStarterServer(options?: {
             }
           : null
       if (initialConfig) {
-        startupConnectPromise = applyConnection({ ...initialConfig, publicOrigin })
+      startupConnectPromise = queueConnectionChange(() => applyConnection({ ...initialConfig, publicOrigin }))
           .catch(() => undefined)
           .finally(() => {
             startupConnectPromise = null
@@ -206,7 +223,7 @@ export function createStarterServer(options?: {
         "connectionCode" in parsed.data
           ? decodeConnectionCode(parsed.data.connectionCode)
           : parsed.data
-      const conn = await applyConnection({ ...decoded, publicOrigin })
+      const conn = await queueConnectionChange(() => applyConnection({ ...decoded, publicOrigin }))
       return c.json(buildStatus(conn))
     } catch (err) {
       if (err instanceof RallyCryApiError) {
@@ -216,10 +233,11 @@ export function createStarterServer(options?: {
     }
   })
 
-  app.delete("/api/connection", (c) => {
+  app.delete("/api/connection", (c) => queueConnectionChange(async () => {
+    await stopRenewingLauncher()
     activeConnection = null
     return c.json(buildStatus(null))
-  })
+  }))
 
   app.get("/api/competitions", async (c) => {
     if (startupConnectPromise) await startupConnectPromise

@@ -84,10 +84,7 @@ describe("Starter server real API integration", () => {
       if (url === "https://api.rallycry.test/developer/v1/app-connection/launcher" && method === "PUT") {
         return new Response(
           JSON.stringify({
-            organizationId: 10,
-            organizationKey: "partner-sandbox",
-            organizationName: "Partner Sandbox",
-            embedOrigins: ["http://localhost:4300"],
+            origin: "http://localhost:4300",
             ssoProvider: {
               id: 3,
               label: "Partner SSO",
@@ -256,8 +253,7 @@ describe("Starter server real API integration", () => {
       const { origin, clientSecret, clientId, label } = JSON.parse(String(init?.body))
       requests.push({ token: new Headers(init?.headers).get("authorization"), origin, clientSecret })
       return Response.json({
-        ...organization,
-        embedOrigins: [origin],
+        origin,
         ssoProvider: { issuerUrl: origin + "/partner-oauth", clientId, label, hasClientSecret: true },
       })
     }
@@ -299,6 +295,39 @@ describe("Starter server real API integration", () => {
     } finally {
       process.env.PARTNER_OIDC_CLIENT_SECRET = previousSecret
     }
+  })
+
+  it("renews the launcher while connected and stops when disconnected", async () => {
+    const registrations: { origin: string; clientSecret: string }[] = []
+    const { promise: renewed, resolve: signalRenewal } = Promise.withResolvers<void>()
+    const fetchImpl: FetchLike = async (input, init) => {
+      if (String(input).endsWith("/me")) {
+        return Response.json({
+          organizationKey: "ggcircuit", scopes: ["app_connection:write"], embedOrigins: [], linkedOrganizations: [],
+        })
+      }
+      const { origin, clientSecret } = JSON.parse(String(init?.body))
+      registrations.push({ origin, clientSecret })
+      if (registrations.length === 2) signalRenewal()
+      return Response.json({ origin, ssoProvider: { issuerUrl: origin + "/partner-oauth" } })
+    }
+    const app = createStarterServer({ fetchImpl, launcherRenewalMs: 20 })
+    using server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch })
+    const connectionUrl = new URL("/api/connection", server.url)
+    const origin = "https://renewing.trycloudflare.com"
+    const connected = await fetch(connectionUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ apiBase: "https://api.example", webBase: "https://web.example", apiKey: "rck_shared_test", publicOrigin: origin }),
+    })
+    expect(connected.status).toBe(200)
+    await renewed
+    await fetch(connectionUrl, { method: "DELETE" })
+    const count = registrations.length
+    expect(count).toBeGreaterThanOrEqual(2)
+    expect(registrations).toEqual(Array(count).fill({ origin, clientSecret: getOidcRuntimeState().clientSecret }))
+    await Bun.sleep(45)
+    expect(registrations).toHaveLength(count)
   })
 
   it("allows only direct loopback connection changes", async () => {

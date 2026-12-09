@@ -60,12 +60,9 @@ export interface DeveloperMeResponse {
   linkedOrganizations: LinkedOrganization[]
 }
 
-export interface DeveloperAppConnectionResponse {
-  organizationId: number
-  organizationKey: string | null
-  organizationName: string | null
-  embedOrigins: string[]
-  ssoProvider: AppConnectionSsoStatus | null
+interface LauncherRegistration {
+  origin: string
+  ssoProvider: AppConnectionSsoStatus
 }
 
 export class RallyCryApiError extends Error {
@@ -118,13 +115,14 @@ export class RallyCryPartnerClient {
     label: string
     clientId: string
     clientSecret: string
-  }): Promise<DeveloperAppConnectionResponse> {
+  }): Promise<LauncherRegistration> {
     const res = await this.fetchImpl(`${this.apiBase}/developer/v1/app-connection/launcher`, {
       method: "PUT",
       headers: this.headers({ "content-type": "application/json" }),
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10_000),
     })
-    return readApiResponse<DeveloperAppConnectionResponse>(res)
+    return readApiResponse<LauncherRegistration>(res)
   }
 
   async listCompetitions(params: {

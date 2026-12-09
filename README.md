@@ -66,7 +66,7 @@ If you ran `./quickstart` with an `rc_connect_...` code or saved credentials, th
 Connecting uses these calls from `server/index.ts` with your API key:
 
 1. `GET /developer/v1/me` verifies the key and returns your organization key, granted scopes, current `embedOrigins`, and any `linkedOrganizations` connected via private organization affiliation tags.
-2. When the key includes `app_connection:write`, `PUT /developer/v1/app-connection/launcher` registers the exact origin for this checkout and its local `/partner-oauth` provider. One setup code supports up to ten checkout registrations. Each checkout keeps its own OIDC client secret in `.env.local`, so restarting one launcher with a new tunnel only replaces that checkout's endpoint.
+2. When the key includes `app_connection:write`, `PUT /developer/v1/app-connection/launcher` registers the exact origin for this checkout and its local `/partner-oauth` provider. One setup code supports up to ten active checkouts. The starter renews its registration while running, and abandoned endpoints expire after 30 minutes. Each checkout keeps its own OIDC client secret in `.env.local`, so restarting one launcher with a new tunnel only replaces that checkout's endpoint.
 
 Only direct loopback clients can connect or disconnect via `POST/DELETE /api/connection`. Forwarded requests (including cloudflared and ngrok), LAN clients, and cross-origin browser requests are refused with 403. The frontend and API use the same origin (Vite proxies the API in development); the server does not enable cross-origin access. `GET /api/connection` reports connection status without the API key or OIDC client secret.
 
