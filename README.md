@@ -6,17 +6,17 @@ This repository is a working host reference application wired to a live Rally Cr
 
 ## Quickstart in 60 seconds
 
-1. Install [Bun](https://bun.sh/docs/installation) and, for hosted Rally Cry, [cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/).
-
-2. Clone the starter and run the guided setup:
+1. Clone the starter and run the guided setup from your terminal on macOS or Linux, or from Git Bash on Windows x64.
 
    ```bash
    git clone https://github.com/rallycry/partner-embed-starter.git
    cd partner-embed-starter
-   bun run quickstart
+   ./quickstart
    ```
 
-   Quickstart installs the locked dependencies and asks for an `rc_connect_...` setup code. Paste the code from your Rally Cry contact and accept the HTTPS tunnel prompt for hosted Rally Cry. The wizard saves your connection in `.env.local` and opens the launcher. You can also choose **Rally Cry Dev** or **Local Rally Cry** and use a Developer API key directly.
+   Quickstart reuses Bun and cloudflared when they're already on your `PATH`. On first run it downloads any missing tools from their official releases, verifies the downloads, and keeps them in `.quickstart/` inside the checkout. It uses `curl`, `unzip`, and `tar` from your shell. If you already have the tools, `bun run quickstart` also starts the wizard directly.
+
+2. Paste the `rc_connect_...` setup code from your Rally Cry contact and accept the HTTPS tunnel prompt for hosted Rally Cry. The wizard saves your connection in `.env.local` and opens the launcher. You can also choose **Rally Cry Dev** or **Local Rally Cry** and use a Developer API key directly.
 
    Pass `--reconfigure` to replace saved connection settings while retaining the OIDC client secret, or `--no-open` to skip opening browser tabs.
 
@@ -59,7 +59,7 @@ This repository is a working host reference application wired to a live Rally Cr
 
 ## Walkthrough: exploring the demo
 
-If you ran `bun run quickstart` with an `rc_connect_...` code or saved credentials, the starter connects automatically on startup. Otherwise, open the starter locally at `http://localhost:4300` and paste an `rc_connect_...` string into the top bar (or expand **Manual fields** to enter an API base, Web base, and `rck_...` key).
+If you ran `./quickstart` with an `rc_connect_...` code or saved credentials, the starter connects automatically on startup. Otherwise, open the starter locally at `http://localhost:4300` and paste an `rc_connect_...` string into the top bar (or expand **Manual fields** to enter an API base, Web base, and `rck_...` key).
 
 ### 1. Self-service connection & sandbox invite
 

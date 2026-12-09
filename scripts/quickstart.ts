@@ -388,11 +388,11 @@ async function runQuickstart(): Promise<void> {
     }
 
     process.stdout.write("\nStarting partner backend (:4301) and Vite frontend (:4300)...\n")
-    const backend = spawn("bun", ["--hot", "server/index.ts"], {
+    const backend = spawn(process.execPath, ["--hot", "server/index.ts"], {
       stdio: "inherit",
       env: childEnv,
     })
-    const frontend = spawn("bunx", ["vite", "--host", "0.0.0.0", "--port", "4300"], {
+    const frontend = spawn(process.execPath, ["x", "vite", "--host", "0.0.0.0", "--port", "4300"], {
       stdio: "inherit",
       env: childEnv,
     })

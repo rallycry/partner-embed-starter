@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd -- "$(dirname -- "$0")"
+
+case "$(uname -s)" in
+  Darwin) system=darwin ;;
+  Linux) system=linux ;;
+  MINGW*|MSYS*) system=windows ;;
+  *) printf 'Quickstart does not support %s.\n' "$(uname -s)" >&2; exit 1 ;;
+esac
+
+case "$(uname -m)" in
+  arm64|aarch64) arch=arm64 ;;
+  x86_64|amd64) arch=x64 ;;
+  *) printf 'Quickstart does not support %s.\n' "$(uname -m)" >&2; exit 1 ;;
+esac
+
+prepare_tool() (
+  tool=$1
+  url=$2
+  digest=$3
+  member=$4
+  directory=$5
+  executable=$6
+
+  mkdir -p -- "$directory"
+  temp=$(mktemp -d "$directory/download.XXXXXX")
+  trap 'rm -r -- "$temp"' EXIT
+  printf 'Downloading %s for this checkout...\n' "$tool"
+  curl --fail --silent --show-error --location --output "$temp/release" "$url"
+  if command -v sha256sum >/dev/null; then
+    actual=$(sha256sum < "$temp/release")
+  else
+    actual=$(shasum -a 256 < "$temp/release")
+  fi
+  if [[ ${actual%% *} != "$digest" ]]; then
+    printf 'Could not verify the %s download.\n' "$tool" >&2
+    exit 1
+  fi
+
+  case "$url" in
+    *.zip) unzip -p "$temp/release" "$member" > "$temp/$executable" ;;
+    *.tgz) tar -xOzf "$temp/release" "$member" > "$temp/$executable" ;;
+    *) mv -- "$temp/release" "$temp/$executable" ;;
+  esac
+  chmod +x "$temp/$executable"
+  mv -f -- "$temp/$executable" "$directory/$executable"
+)
+
+while read -r platform tool url digest member; do
+  if [[ $platform != "$system-$arch" ]] || command -v "$tool" >/dev/null; then
+    continue
+  fi
+
+  executable=$tool
+  if [[ $system == windows ]]; then
+    executable=$tool.exe
+  fi
+  directory="$PWD/.quickstart/$digest"
+  if [[ ! -x "$directory/$executable" ]]; then
+    prepare_tool "$tool" "$url" "$digest" "$member" "$directory" "$executable"
+  fi
+  export PATH="$directory:$PATH"
+done < scripts/quickstart-tools.txt
+
+for tool in bun cloudflared; do
+  if ! command -v "$tool" >/dev/null; then
+    printf 'Quickstart could not find %s for %s-%s.\n' "$tool" "$system" "$arch" >&2
+    exit 1
+  fi
+done
+
+exec bun run quickstart "$@"
