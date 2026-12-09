@@ -23,6 +23,8 @@ interface CompetitionEmbedFrameProps {
   sandboxOrgKey: string | null
   ssoLabel: string
   theme: EmbedTheme
+  hidden: boolean
+  authState: { authenticated: boolean; subject: string | null }
   onBack: () => void
   onIframeMessage: (direction: PostMessageLogEntry["direction"], type: string, payload: unknown) => void
   onEmbedSrcChange: (url: string) => void
@@ -35,6 +37,8 @@ export function CompetitionEmbedFrame({
   sandboxOrgKey,
   ssoLabel,
   theme,
+  hidden,
+  authState: { authenticated, subject },
   onBack,
   onIframeMessage,
   onEmbedSrcChange,
@@ -45,8 +49,6 @@ export function CompetitionEmbedFrame({
   const lastSentTheme = useRef<EmbedTheme | null>(null)
   const [frameVersion, setFrameVersion] = useState(0)
   const [ready, setReady] = useState(false)
-  const [authenticated, setAuthenticated] = useState(false)
-  const [subject, setSubject] = useState<string | null>(null)
   const [authError, setAuthError] = useState<string | null>(null)
 
   const targetOrgKey = competition.organizationKey ?? sandboxOrgKey ?? ""
@@ -114,6 +116,7 @@ export function CompetitionEmbedFrame({
       const data = event.data as Record<string, unknown>
       if (typeof data.type !== "string" || !data.type.startsWith("rc:embed:")) return
       if (event.source === retiredFrameRef.current && data.type !== "rc:embed:session:cleared") return
+      if (data.type === "rc:embed:ready" && data.competitionId !== competition.id) return
 
       activeFrameOriginRef.current = event.origin
       onIframeMessage("embed -> host", data.type, data)
@@ -122,15 +125,11 @@ export function CompetitionEmbedFrame({
         setReady(true)
         const nextAuthed = Boolean(data.authenticated)
         const nextSubject = typeof data.subject === "string" ? data.subject : null
-        setAuthenticated(nextAuthed)
-        setSubject(nextSubject)
         onReadyStateChange({ authenticated: nextAuthed, subject: nextSubject })
         sendTheme()
       } else if (data.type === "rc:embed:session:cleared") {
         retiredFrameRef.current = iframeRef.current?.contentWindow ?? null
         lastSentTheme.current = null
-        setAuthenticated(false)
-        setSubject(null)
         onReadyStateChange({ authenticated: false, subject: null })
         setReady(false)
         setFrameVersion((version) => version + 1)
@@ -141,7 +140,7 @@ export function CompetitionEmbedFrame({
 
     window.addEventListener("message", onMessage)
     return () => window.removeEventListener("message", onMessage)
-  }, [targetOrigin, webBase, onIframeMessage, onReadyStateChange, sendTheme])
+  }, [competition.id, targetOrigin, webBase, onIframeMessage, onReadyStateChange, sendTheme])
 
   const triggerPartnerSso = () => {
     setAuthError(null)
@@ -159,7 +158,7 @@ export function CompetitionEmbedFrame({
   }
 
   return (
-    <div className="embed-view">
+    <div className="embed-view" hidden={hidden}>
       <div className="embed-header">
         <div className="embed-title-group">
           <button type="button" className="tonal-btn" onClick={onBack} data-testid="embed-back-btn">

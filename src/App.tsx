@@ -95,6 +95,7 @@ export function App() {
   })
   const [messageLog, setMessageLog] = useState<PostMessageLogEntry[]>([])
 
+  const showingEmbed = subTab === "embed" && selectedCompetition !== null
   const orgKeyFilter = orgFilter ?? connection.orgKey ?? ""
   const activePreset = PARTNER_PRESETS.find((p) => p.id === selectedPresetId) ?? PARTNER_PRESETS[0]!
 
@@ -192,6 +193,8 @@ export function App() {
       if (!res.ok) throw new Error(body.error ?? "Failed to connect.")
       setConnection(body)
       setSelectedCompetition(null)
+      setEmbedAuthState({ authenticated: false, subject: null })
+      setSubTab("all")
     } catch (err) {
       setConnectError(err instanceof Error ? err.message : "Failed to connect.")
     } finally {
@@ -205,6 +208,8 @@ export function App() {
     setOrgFilter(null)
     setCompetitions([])
     setSelectedCompetition(null)
+    setEmbedAuthState({ authenticated: false, subject: null })
+    setSubTab("all")
     setMessageLog([])
   }
 
@@ -246,7 +251,6 @@ export function App() {
       }
       return
     }
-    setSelectedCompetition(null)
     setStateFilter(tab === "active" ? "IN_PROGRESS" : "")
   }
 
@@ -265,10 +269,7 @@ export function App() {
           <button
             type="button"
             className="brand-lockup"
-            onClick={() => {
-              setSelectedCompetition(null)
-              setSubTab("all")
-            }}
+            onClick={() => openFirstOrReturn("all")}
           >
             <span className="brand-badge" aria-hidden="true">
               <svg viewBox="0 0 28 28" width="20" height="20" fill="none">
@@ -290,8 +291,7 @@ export function App() {
                 className={`floating-nav-item${label === "Arcade" ? " active" : ""}`}
                 onClick={() => {
                   if (label === "Arcade" || label === "Home") {
-                    setSelectedCompetition(null)
-                    setSubTab("all")
+                    openFirstOrReturn("all")
                   } else if (label === "Apps") {
                     setInspectorOpen(true)
                   }
@@ -305,21 +305,21 @@ export function App() {
           <div className="floating-subnav" role="tablist" aria-label="Competition views">
             <button
               type="button"
-              className={`subnav-item${!selectedCompetition && subTab === "all" ? " active" : ""}`}
+              className={`subnav-item${subTab === "all" ? " active" : ""}`}
               onClick={() => openFirstOrReturn("all")}
             >
               Browse
             </button>
             <button
               type="button"
-              className={`subnav-item${!selectedCompetition && subTab === "active" ? " active" : ""}`}
+              className={`subnav-item${subTab === "active" ? " active" : ""}`}
               onClick={() => openFirstOrReturn("active")}
             >
               Active
             </button>
             <button
               type="button"
-              className={`subnav-item${selectedCompetition !== null || subTab === "embed" ? " active" : ""}`}
+              className={`subnav-item${showingEmbed ? " active" : ""}`}
               onClick={() => openFirstOrReturn("embed")}
             >
               Selected Event
@@ -450,8 +450,7 @@ export function App() {
               type="button"
               className={`rail-pill${stateFilter === "" ? " active" : ""}`}
               onClick={() => {
-                setStateFilter("")
-                setSelectedCompetition(null)
+                openFirstOrReturn("all")
                 setMobileNavOpen(false)
               }}
             >
@@ -461,8 +460,7 @@ export function App() {
               type="button"
               className={`rail-pill${stateFilter === "IN_PROGRESS" ? " active" : ""}`}
               onClick={() => {
-                setStateFilter("IN_PROGRESS")
-                setSelectedCompetition(null)
+                openFirstOrReturn("active")
                 setMobileNavOpen(false)
               }}
             >
@@ -478,7 +476,7 @@ export function App() {
                 className={`rail-pill${orgKeyFilter === "" ? " active" : ""}`}
                 onClick={() => {
                   setOrgFilter("")
-                  setSelectedCompetition(null)
+                  setSubTab((tab) => tab === "embed" ? "all" : tab)
                   setMobileNavOpen(false)
                 }}
                 data-testid="org-filter-all"
@@ -492,7 +490,7 @@ export function App() {
                   className={`rail-pill${orgKeyFilter === org.key ? " active" : ""}`}
                   onClick={() => {
                     setOrgFilter(org.key)
-                    setSelectedCompetition(null)
+                    setSubTab((tab) => tab === "embed" ? "all" : tab)
                     setMobileNavOpen(false)
                   }}
                   data-testid={`org-filter-${org.key}`}
@@ -520,12 +518,15 @@ export function App() {
               sandboxOrgKey={connection.orgKey}
               ssoLabel={connection.ssoLabel}
               theme={theme}
-              onBack={() => setSelectedCompetition(null)}
+              hidden={!showingEmbed}
+              authState={embedAuthState}
+              onBack={() => openFirstOrReturn("all")}
               onIframeMessage={logIframeMessage}
               onEmbedSrcChange={setEmbedSrc}
               onReadyStateChange={setEmbedAuthState}
             />
-          ) : (
+          ) : null}
+          {!showingEmbed ? (
             <CompetitionDiscovery
               connected={connection.connected}
               loading={loadingComps}
@@ -548,7 +549,7 @@ export function App() {
                 setSubTab("embed")
               }}
             />
-          )}
+          ) : null}
         </main>
 
         <InspectorDrawer
