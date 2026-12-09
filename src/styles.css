@@ -2,15 +2,15 @@
 
 :root {
   --bg: #171a1c;
-  --surface-1: rgba(36, 40, 44, 0.86);
-  --surface-2: #2b3036;
+  --surface-1: rgba(46, 52, 56, 0.76);
+  --surface-2: #2e3438;
   --surface-3: #343a41;
   --inspector-bg: #1d2125;
   --text-primary: #f1f5f9;
   --text-secondary: #9aa3ad;
-  --primary: #83b9f2;
-  --action: #a2d0ff;
-  --secondary: #365570;
+  --primary: #83bde7;
+  --action: #a1d2f3;
+  --secondary: #454e54;
   --on-primary: #0b1622;
   --active-pill-bg: rgba(93, 169, 233, 0.24);
   --active-pill-fg: #7ec2ff;
@@ -18,7 +18,7 @@
   --success: #10b981;
   --warning: #f59e0b;
   --danger: #ef4444;
-  --radius: 12px;
+  --radius: 14px;
   --font-body: "Inter", system-ui, -apple-system, sans-serif;
   --font-heading: "Inter", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
@@ -125,7 +125,7 @@ button {
   align-items: center;
   gap: 4px;
   padding: 4px;
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: var(--surface-1);
   backdrop-filter: blur(14px);
 }
@@ -133,7 +133,7 @@ button {
 .floating-nav-item,
 .subnav-item {
   border: 0;
-  border-radius: 9px;
+  border-radius: max(0px, calc(var(--radius) - 3px));
   padding: 7px 14px;
   background: transparent;
   color: var(--text-secondary);
@@ -145,13 +145,13 @@ button {
 
 .floating-subnav {
   padding: 3px;
-  border-radius: 10px;
+  border-radius: max(0px, calc(var(--radius) - 2px));
 }
 
 .subnav-item {
   padding: 5px 12px;
   font-size: 12px;
-  border-radius: 7px;
+  border-radius: max(0px, calc(var(--radius) - 5px));
 }
 
 .floating-nav-item:hover,
@@ -199,7 +199,7 @@ button {
   gap: 9px;
   padding: 5px 11px;
   border: 0;
-  border-radius: 10px;
+  border-radius: max(0px, calc(var(--radius) - 2px));
   background: var(--surface-1);
   backdrop-filter: blur(12px);
   color: var(--text-primary);
@@ -326,7 +326,7 @@ button {
 
 .rail-pill {
   border: 0;
-  border-radius: 9px;
+  border-radius: max(0px, calc(var(--radius) - 3px));
   padding: 9px 12px;
   background: transparent;
   color: var(--text-secondary);
@@ -437,7 +437,7 @@ button {
 
 .game-pill {
   border: 0;
-  border-radius: 9px;
+  border-radius: max(0px, calc(var(--radius) - 3px));
   padding: 7px 14px;
   background: transparent;
   color: var(--text-secondary);
@@ -497,7 +497,7 @@ button {
 
 .featured-art {
   aspect-ratio: 16 / 9;
-  border-radius: calc(var(--radius) - 2px);
+  border-radius: max(0px, calc(var(--radius) - 2px));
   overflow: hidden;
   background: linear-gradient(135deg, var(--secondary), var(--bg));
 }
@@ -598,7 +598,7 @@ button {
 .comp-card-media {
   position: relative;
   aspect-ratio: 16 / 9;
-  border-radius: calc(var(--radius) - 3px);
+  border-radius: max(0px, calc(var(--radius) - 3px));
   overflow: hidden;
   background: linear-gradient(135deg, var(--secondary), var(--bg));
 }

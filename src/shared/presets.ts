@@ -2,6 +2,25 @@ import type { PartnerPreset } from "./types"
 
 export const PARTNER_PRESETS: PartnerPreset[] = [
   {
+    id: "ggleap-demo",
+    name: "ggLeap Demo",
+    description: "Charcoal canvas with rounded, translucent panels and blue accents.",
+    brandTitle: "Venue Circuit",
+    theme: {
+      mode: "dark",
+      primary: "#83bde7",
+      secondary: "#454e54",
+      bg: "#171a1c",
+      surface: "#2e3438",
+      action: "#a1d2f3",
+      radius: 14,
+      glass: 0.76,
+      fontHeading: "Inter",
+      fontBody: "Inter",
+      hideBranding: false,
+    },
+  },
+  {
     id: "venue-dark",
     name: "Venue Circuit",
     description: "Dark launcher canvas with distinct panels and bright actions.",
