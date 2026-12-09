@@ -255,7 +255,7 @@ export function App() {
   }
 
   return (
-    <div className={`launcher-app${inspectorOpen ? " inspector-open" : ""}`}>
+    <div className={`launcher-app${inspectorOpen ? " inspector-open" : ""}${showingEmbed ? " embed-open" : ""}`}>
       <header className="launcher-topbar">
         <div className="topbar-left">
           <button

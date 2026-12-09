@@ -158,11 +158,14 @@ Supported URL parameters: `noLayout=1&embed=1` (required), `mode` (`dark` | `lig
 
 Always check both `event.origin === new URL(webBase).origin` and `event.source === iframe.contentWindow` before handling messages (`src/components/CompetitionEmbedFrame.tsx`).
 
+Add `fitContent=1` when the host owns scrolling. Size the iframe to its reported content height and send the distance from the iframe’s top and bottom to the visible portion of the host’s scroll container. The embed uses those insets to place dialogs on screen.
+
 **Host -> Embed (`iframe.contentWindow.postMessage`)**
 
 | Type | Payload | Behavior |
 | --- | --- | --- |
-| `rc:embed:theme` | `{ type: "rc:embed:theme", theme: { mode, primary, secondary, bg, surface, action, radius, glass, fontHeading, fontBody, hideBranding } }` | Updates theme tokens live without reloading the iframe |
+| `rc:embed:theme` | `{ type: "rc:embed:theme", theme: { mode, primary, secondary, bg, surface, action, radius, glass, fontHeading, fontBody, hideBranding }, hostSignIn? }` | Updates theme tokens live. Set `hostSignIn: true` if the host can handle sign-in requests from the iframe. |
+| `rc:embed:viewport` | `{ type: "rc:embed:viewport", top, bottom }` | Positions dialogs inside the visible part of a content-sized iframe. Send pixel insets when the host scrolls or resizes. |
 | `rc:embed:auth:sso` | `{ type: "rc:embed:auth:sso", orgKey? }` | Begins OIDC + PKCE sign-in inside the iframe using your org's registered SSO provider |
 | `rc:embed:session:reset` | `{ type: "rc:embed:session:reset" }` | Clears the Rally Cry session inside the iframe (call before switching logged-in players on shared PCs/kiosks) |
 
@@ -171,7 +174,8 @@ Always check both `event.origin === new URL(webBase).origin` and `event.source =
 | Type | Payload | Behavior |
 | --- | --- | --- |
 | `rc:embed:ready` | `{ type: "rc:embed:ready", version: 1, competitionId, authenticated, subject }` | Emitted when the bridge initializes and on auth changes (`subject` is included only for verified parent origins and contains only the opaque `uid` with zero PII; wait for this before sending `rc:embed:theme` or `rc:embed:auth:sso`) |
-| `rc:embed:height` | `{ type: "rc:embed:height", height }` | Content height (`240`–`4000` px) for auto-sizing the embed container |
+| `rc:embed:height` | `{ type: "rc:embed:height", height, competitionId? }` | With `fitContent=1`, the content height ranges from `240` to `32000` px and includes the competition ID. |
+| `rc:embed:auth:request` | `{ type: "rc:embed:auth:request", competitionId }` | The player clicked Sign In in an iframe whose host opted in. Start the host’s sign-in flow. The starter responds with `rc:embed:auth:sso` to use its configured OIDC provider. |
 | `rc:embed:session:cleared` | `{ type: "rc:embed:session:cleared", competitionId }` | Confirms logout completed after `rc:embed:session:reset` |
 | `rc:embed:auth:error` | `{ type: "rc:embed:auth:error", code, message }` | Reports SSO startup failure (such as missing `orgKey` or an insecure HTTP origin blocking WebCrypto) |
 
