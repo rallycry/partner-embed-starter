@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ArrowLeft, ExternalLink, KeyRound, LogOut } from "lucide-react"
+import { createPortal } from "react-dom"
+import { KeyRound, LogOut } from "lucide-react"
 import type { EmbedTheme, PartnerCompetitionSummary, PostMessageLogEntry } from "../shared/types"
 
 export function isAllowedEmbedOrigin(origin: string, webBase: string): boolean {
@@ -24,8 +25,8 @@ interface CompetitionEmbedFrameProps {
   ssoLabel: string
   theme: EmbedTheme
   hidden: boolean
-  authState: { authenticated: boolean; subject: string | null }
-  onBack: () => void
+  authenticated: boolean
+  sessionActionsTarget: HTMLDivElement | null
   onIframeMessage: (direction: PostMessageLogEntry["direction"], type: string, payload: unknown) => void
   onEmbedSrcChange: (url: string) => void
   onReadyStateChange: (state: { authenticated: boolean; subject: string | null }) => void
@@ -38,8 +39,8 @@ export function CompetitionEmbedFrame({
   ssoLabel,
   theme,
   hidden,
-  authState: { authenticated, subject },
-  onBack,
+  authenticated,
+  sessionActionsTarget,
   onIframeMessage,
   onEmbedSrcChange,
   onReadyStateChange,
@@ -210,52 +211,30 @@ export function CompetitionEmbedFrame({
 
   return (
     <div className="embed-view" hidden={hidden}>
-      <div className="embed-header">
-        <div className="embed-title-group">
-          <button type="button" className="tonal-btn" onClick={onBack} data-testid="embed-back-btn">
-            <ArrowLeft size={14} /> Back
-          </button>
-          <div>
-            <div className="embed-title">{competition.name ?? `Competition #${String(competition.id)}`}</div>
-            <div className="embed-meta">
-              {competition.organizationName ?? targetOrgKey}
-              {ready ? (authenticated ? ` · Signed in${subject ? ` as ${subject}` : ""}` : " · Guest session") : " · Loading embed"}
-            </div>
-          </div>
-        </div>
-        <div className="embed-actions">
-          {!authenticated ? (
-            <button
-              type="button"
-              className="tonal-btn primary"
-              onClick={triggerPartnerSso}
-              disabled={!ready || !sandboxOrgKey}
-              data-testid="embed-sso-btn"
-            >
-              <KeyRound size={14} /> Sign in with {ssoLabel}
-            </button>
-          ) : null}
-          {authenticated ? (
-            <button
-              type="button"
-              className="tonal-btn"
-              onClick={resetSession}
-              disabled={!ready}
-              data-testid="embed-reset-btn"
-            >
-              <LogOut size={14} /> End session
-            </button>
-          ) : null}
-          <a
+      {sessionActionsTarget ? createPortal(
+        authenticated ? (
+          <button
+            type="button"
             className="tonal-btn"
-            href={initialEmbedSrc.replace(/\?noLayout=1.*/, "")}
-            target="_blank"
-            rel="noreferrer"
+            onClick={resetSession}
+            disabled={!ready}
+            data-testid="embed-reset-btn"
           >
-            <ExternalLink size={14} /> Open full page
-          </a>
-        </div>
-      </div>
+            <LogOut size={14} /> End session
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="tonal-btn primary"
+            onClick={triggerPartnerSso}
+            disabled={!ready || !sandboxOrgKey || hidden}
+            data-testid="embed-sso-btn"
+          >
+            <KeyRound size={14} /> Sign in with {ssoLabel}
+          </button>
+        ),
+        sessionActionsTarget,
+      ) : null}
 
       {authError ? (
         <div className="error-banner" role="alert">
