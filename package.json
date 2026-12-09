@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "quickstart": "bun scripts/quickstart.ts",
+    "quickstart": "bun install --frozen-lockfile && bun scripts/quickstart.ts",
     "dev": "bun --hot server/index.ts & bunx vite --host 0.0.0.0 --port 4300",
     "build": "bunx vite build",
     "start": "NODE_ENV=production PORT=4300 bun server/index.ts",
