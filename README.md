@@ -94,7 +94,7 @@ Select any tournament card to open `CompetitionEmbedFrame`:
 3. Select **Allow and sign in**. The provider issues a new opaque subject and generates only the profile fields you selected. The live Rally Cry iframe resumes with a newly provisioned test player.
 4. Select **End session** before handing off a shared station. Start sign-in again to try another clean player.
 
-Use the ggCircuit organization filter on Dev to see the sandbox competitions with open registration. The starter uses fictional profile data. The sandbox accepts opaque subjects and ignores email for account linking unless its own email policy allows it. A real partner integration should return a stable opaque subject for each authenticated player.
+Use the ggCircuit organization filter on Dev to see the sandbox competitions with open registration. The starter uses fictional profile data. Automatic app connection requests only an opaque ID. To exercise the optional checkboxes on Dev, a Rally Cry workspace administrator with root access can enable **Allow Opaque Subject** and add only `partner.example` to the sandbox provider’s allowed email domains in **Organization SSO** after registering the issuer. Repeat the setup after replacing the issuer. A real partner integration should return a stable opaque subject for each authenticated player.
 ---
 
 ## Integrating into your application
