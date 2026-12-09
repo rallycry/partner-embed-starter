@@ -86,6 +86,7 @@ export function App() {
   const [selectedPresetId, setSelectedPresetId] = useState(PARTNER_PRESETS[0]!.id)
   const [theme, setTheme] = useState<EmbedTheme>(PARTNER_PRESETS[0]!.theme)
   const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [sessionActionsTarget, setSessionActionsTarget] = useState<HTMLDivElement | null>(null)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
 
   const [embedSrc, setEmbedSrc] = useState("")
@@ -519,8 +520,8 @@ export function App() {
               ssoLabel={connection.ssoLabel}
               theme={theme}
               hidden={!showingEmbed}
-              authState={embedAuthState}
-              onBack={() => openFirstOrReturn("all")}
+              authenticated={embedAuthState.authenticated}
+              sessionActionsTarget={sessionActionsTarget}
               onIframeMessage={logIframeMessage}
               onEmbedSrcChange={setEmbedSrc}
               onReadyStateChange={setEmbedAuthState}
@@ -563,6 +564,7 @@ export function App() {
           onThemeChange={(patch) => setTheme((prev) => ({ ...prev, ...patch }))}
           embedSrc={embedSrc}
           embedAuthState={embedAuthState}
+          sessionActionsRef={setSessionActionsTarget}
           messageLog={messageLog}
         />
       </div>

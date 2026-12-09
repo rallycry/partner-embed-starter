@@ -18,6 +18,7 @@ interface InspectorDrawerProps {
   onThemeChange: (patch: Partial<EmbedTheme>) => void
   embedSrc: string
   embedAuthState: { authenticated: boolean; subject: string | null }
+  sessionActionsRef: (target: HTMLDivElement | null) => void
   messageLog: PostMessageLogEntry[]
 }
 
@@ -44,6 +45,7 @@ export function InspectorDrawer({
   onThemeChange,
   embedSrc,
   embedAuthState,
+  sessionActionsRef,
   messageLog,
 }: InspectorDrawerProps) {
   const [copied, setCopied] = useState(false)
@@ -198,6 +200,7 @@ iframe.contentWindow.postMessage({
               <strong>{connection.ssoProvider?.enabled ? connection.ssoProvider.label : "Not registered"}</strong>
             </div>
           </div>
+          <div className="inspector-session-actions" ref={sessionActionsRef} />
         </section>
 
         <section className="inspector-block">
