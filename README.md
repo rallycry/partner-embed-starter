@@ -6,26 +6,24 @@ This repository is a working host reference application wired to a live Rally Cr
 
 ## Quickstart in 60 seconds
 
-1. Install dependencies:
+1. Install [Bun](https://bun.sh/docs/installation) and, for hosted Rally Cry, [cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/).
+
+2. Clone the starter and run the guided setup:
 
    ```bash
-   bun install
-   ```
-
-2. Run the guided onboarding script:
-
-   ```bash
+   git clone https://github.com/rallycry/partner-embed-starter.git
+   cd partner-embed-starter
    bun run quickstart
    ```
 
-   The quickstart wizard walks through pasting an `rc_connect_...` setup code (or picking **Rally Cry Dev** / **Local Rally Cry** and entering a Developer API key), verifies your key against `/developer/v1/me`, automatically launches a `cloudflared` HTTPS quick tunnel when connecting to hosted Rally Cry (if installed) so embeds and OIDC callbacks work immediately, saves `.env.local` with a stable OIDC client secret, boots the app, and launches your browser already connected.
+   Quickstart installs the locked dependencies and asks for an `rc_connect_...` setup code. Paste the code from your Rally Cry contact and accept the HTTPS tunnel prompt for hosted Rally Cry. The wizard saves your connection in `.env.local` and opens the launcher. You can also choose **Rally Cry Dev** or **Local Rally Cry** and use a Developer API key directly.
 
    Pass `--reconfigure` to replace saved connection settings while retaining the OIDC client secret, or `--no-open` to skip opening browser tabs.
 
 3. Try the three core flows once the starter opens:
    - **Browse and open a competition**: select any tournament card in your native discovery grid to load the chromeless Rally Cry embed.
    - **Theme it live**: open the **Inspector** drawer (top right) and switch presets or colors to restyle the iframe over `postMessage` without reloading.
-   - **Link an account with zero PII**: click **Sign in with Partner SSO** to link a player by opaque `sub` alone. Each approval creates a fresh `demo-…` subject, and the **Inspector** shows the partner OIDC `sub` the iframe reports back (or no subject if the player has no link to this provider).
+   - **Sign in** using your organization's configured provider. The starter's demo provider creates a fresh test player each time you approve consent.
 
 ### What is real vs. what stands in for your app
 
@@ -69,7 +67,7 @@ Connecting uses these calls from `server/index.ts` with your API key:
 
 1. `GET /developer/v1/me` verifies the key and returns your organization key, granted scopes, current `embedOrigins`, and any `linkedOrganizations` connected via private organization affiliation tags.
 2. When the key includes `app_connection:write`, `GET /developer/v1/app-connection` reads the existing embed origins and OIDC provider.
-3. When settings differ, `PUT /developer/v1/app-connection` adds your host origin to `embedOrigins` (allowing Rally Cry's `Content-Security-Policy: frame-ancestors` header to frame the embed) and registers `/partner-oauth` as an `allowOpaqueSubject` OpenID Connect provider if necessary. The starter retains a local hash of its successful registration because the API never returns the client secret. It sends `replaceIssuer: true` only when changing to a new ephemeral tunnel issuer; permanent issuer changes that would orphan players surface the API's `issuer_change_orphans_players` error without retrying.
+3. When settings differ, `PUT /developer/v1/app-connection` adds your host origin to `embedOrigins`, allowing it to frame Rally Cry. A fresh setup uses any provider already registered at a different origin. If the organization has no provider, it registers the starter's local `/partner-oauth` provider. The starter keeps a local hash of its registration so it can recognize its own provider and rotate it when its temporary tunnel changes.
 
 Only direct loopback clients can connect or disconnect via `POST/DELETE /api/connection`. Forwarded requests (including cloudflared and ngrok), LAN clients, and cross-origin browser requests are refused with 403. The frontend and API use the same origin (Vite proxies the API in development); the server does not enable cross-origin access. `GET /api/connection` reports connection status without the API key or OIDC client secret.
 

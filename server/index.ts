@@ -92,7 +92,7 @@ function buildStatus(connection: StoredConnection | null): ConnectionStatus {
       redirectUri: provider.redirectUri,
     } : null,
     registrationError: connection?.registrationError ?? null,
-    ssoLabel: oidc.ssoLabel,
+    ssoLabel: provider?.label ?? oidc.ssoLabel,
   }
 }
 
@@ -129,7 +129,6 @@ export function createStarterServer(options?: {
         const current = await client.getAppConnection()
         embedOrigins = current.embedOrigins
         ssoProvider = current.ssoProvider
-        const mergedOrigins = mergeEmbedOrigins(embedOrigins, activePublicOrigin)
         const provider = {
           label: oidc.ssoLabel,
           issuerUrl: `${activePublicOrigin}/partner-oauth`,
@@ -140,23 +139,30 @@ export function createStarterServer(options?: {
         }
         const key = registrationKey(params.apiBase, me.organizationId)
         const storedFingerprint = readRegistrationState(registrationStatePath)[key]
-        const unchanged = ssoProvider
-          && ssoProvider.issuerUrl === provider.issuerUrl
+        const ownsProvider = ssoProvider !== null
           && ssoProvider.clientId === provider.clientId
           && ssoProvider.hasClientSecret
-          && storedFingerprint === registrationFingerprint(provider, ssoProvider)
+          && storedFingerprint === registrationFingerprint({ ...provider, issuerUrl: ssoProvider.issuerUrl }, ssoProvider)
+        const previousIssuer = ssoProvider?.issuerUrl
+        const issuerChanged = previousIssuer !== undefined && previousIssuer !== provider.issuerUrl
+        const reuseProvider = issuerChanged && !ownsProvider
+        const updateProvider = !reuseProvider && (!ownsProvider || issuerChanged)
+        const mergedOrigins = reuseProvider
+          ? [...new Set([...embedOrigins, activePublicOrigin])]
+          : mergeEmbedOrigins(embedOrigins, activePublicOrigin)
         const originsChanged = mergedOrigins.length !== embedOrigins.length
           || mergedOrigins.some((origin) => !embedOrigins.includes(origin))
-        if (!unchanged || originsChanged) {
-          const issuerChanged = ssoProvider !== null && ssoProvider.issuerUrl !== provider.issuerUrl
+        if (updateProvider || originsChanged) {
+          const replaceIssuer = issuerChanged && ownsProvider
+            && isEphemeralTunnelOrigin(previousIssuer) && isEphemeralTunnelOrigin(activePublicOrigin)
           const registered = await client.updateAppConnection({
             ...(originsChanged ? { embedOrigins: mergedOrigins } : {}),
-            ...(!unchanged ? { ssoProvider: provider } : {}),
-            ...(issuerChanged && isEphemeralTunnelOrigin(activePublicOrigin) ? { replaceIssuer: true } : {}),
+            ...(updateProvider ? { ssoProvider: provider } : {}),
+            ...(replaceIssuer ? { replaceIssuer: true } : {}),
           })
           embedOrigins = registered.embedOrigins
           ssoProvider = registered.ssoProvider
-          if (!unchanged && ssoProvider) {
+          if (updateProvider && ssoProvider) {
             saveRegistrationState(registrationStatePath, key, registrationFingerprint(provider, ssoProvider))
           }
         }

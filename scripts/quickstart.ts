@@ -417,10 +417,8 @@ async function runQuickstart(): Promise<void> {
     ])
 
     const starterUrl = publicOrigin ?? "http://localhost:4300"
-    if (publicOrigin && apiUp && uiUp) {
-      await waitForUrlReady(`${publicOrigin}/api/connection`, 30_000)
-    }
-    if (apiUp && uiUp) {
+    const tunnelUp = !publicOrigin || (apiUp && uiUp && await waitForUrlReady(`${publicOrigin}/api/connection`, 30_000))
+    if (apiUp && uiUp && tunnelUp) {
       process.stdout.write(`\nStarter ready at ${starterUrl}\n`)
       if (!noOpen) {
         openUrlInBrowser(starterUrl)
@@ -434,16 +432,16 @@ async function runQuickstart(): Promise<void> {
         }
       }
     } else {
-      process.stdout.write(`Servers starting; open ${starterUrl} once ready.\n`)
+      process.stdout.write(`The starter is still starting. Try ${starterUrl} once it is reachable.\n`)
     }
 
     rl.close()
 
     process.stdout.write(
       "\nNext steps in the UI:\n" +
-        "  1. Click any linked competition to load the chromeless ?noLayout=1&embed=1 embed.\n" +
-        "  2. Open Inspector to switch theme presets and watch live rc:embed:theme messages.\n" +
-        "  3. Click Sign in with Partner SSO to test Tier-1 zero-PII linking and inspect the JWT.\n" +
+      "  1. Open a competition from Browse.\n" +
+      "  2. Click Sign In inside the competition, then register.\n" +
+      "  3. Open Inspector to change the theme or end your demo session.\n" +
         "Press Ctrl+C to stop.\n",
     )
 

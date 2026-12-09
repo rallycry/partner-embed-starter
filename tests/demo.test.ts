@@ -270,8 +270,8 @@ describe("Starter server real API integration", () => {
       }
       return Response.json({ ...organization, embedOrigins, ssoProvider: ssoProvider && remoteClientId ? { ...ssoProvider, clientId: remoteClientId } : ssoProvider })
     }
-    const connect = async (publicOrigin: string) => {
-      const app = createStarterServer({ fetchImpl, registrationStatePath: statePath })
+    const connect = async (publicOrigin: string, registrationStatePath = statePath) => {
+      const app = createStarterServer({ fetchImpl, registrationStatePath })
       using server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch })
       const res = await fetch(new URL("/api/connection", server.url), {
         method: "POST", headers: { "content-type": "application/json" },
@@ -313,6 +313,18 @@ describe("Starter server real API integration", () => {
       expect(puts).toHaveLength(6)
       expect(puts[5]).toMatchObject({ ssoProvider: { clientId: getOidcRuntimeState().clientId } })
       expect(puts[5]).not.toHaveProperty("replaceIssuer")
+
+      const borrowedOrigin = "https://new-checkout.trycloudflare.com"
+      const freshState = join(testDirectory, "new-checkout-registration.json")
+      expect(await connect(borrowedOrigin, freshState)).toMatchObject({
+        registrationError: null,
+        embedOrigins: [second, borrowedOrigin],
+        ssoProvider: { issuerUrl: `${second}/partner-oauth` },
+      })
+      expect(puts).toHaveLength(7)
+      expect(puts[6]).toEqual({ embedOrigins: [second, borrowedOrigin] })
+      expect((await connect(borrowedOrigin, freshState)).registrationError).toBeNull()
+      expect(puts).toHaveLength(7)
     } finally {
       process.env.PARTNER_OIDC_CLIENT_SECRET = previousSecret
     }
