@@ -1,10 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { KeyRound, LogOut } from "lucide-react"
-import type { EmbedTheme, PartnerCompetitionSummary, PostMessageLogEntry } from "../shared/types"
+import type { EmbedAuthState, EmbedSsoMessage, EmbedTheme, PartnerCompetitionSummary, PostMessageLogEntry } from "../shared/types"
+
+export function embedTargetOrigin(webBase: string): string | null {
+  try {
+    const url = new URL(webBase)
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) return null
+    return url.origin
+  } catch {
+    return null
+  }
+}
 
 export function isAllowedEmbedOrigin(origin: string, webBase: string): boolean {
   try {
+    if (!embedTargetOrigin(webBase) || !embedTargetOrigin(origin)) return false
     const candidate = new URL(origin)
     const base = new URL(webBase)
     if (candidate.origin === base.origin) return true
@@ -29,7 +40,7 @@ interface CompetitionEmbedFrameProps {
   sessionActionsTarget: HTMLDivElement | null
   onIframeMessage: (direction: PostMessageLogEntry["direction"], type: string, payload: unknown) => void
   onEmbedSrcChange: (url: string) => void
-  onReadyStateChange: (state: { authenticated: boolean; subject: string | null }) => void
+  onReadyStateChange: (state: EmbedAuthState) => void
 }
 
 export function CompetitionEmbedFrame({
@@ -55,21 +66,16 @@ export function CompetitionEmbedFrame({
   const [authError, setAuthError] = useState<string | null>(null)
 
   const targetOrgKey = competition.organizationKey ?? sandboxOrgKey ?? ""
-  const targetOrigin = useMemo(() => {
-    try {
-      return new URL(webBase).origin
-    } catch {
-      return "*"
-    }
-  }, [webBase])
-  const activeFrameOriginRef = useRef<string>(targetOrigin)
+  const targetOrigin = embedTargetOrigin(webBase)
+  const activeFrameOriginRef = useRef<string | null>(targetOrigin)
 
   const initialEmbedSrc = useMemo(() => {
-    const cleanWebBase = webBase.replace(/\/+$/, "")
+    if (!targetOrigin) return null
+    const url = new URL(webBase)
     const path = targetOrgKey
       ? `/${encodeURIComponent(targetOrgKey)}/competition/${String(competition.id)}`
       : `/competition/${String(competition.id)}`
-    const url = new URL(`${cleanWebBase}${path}`)
+    url.pathname = `${url.pathname.replace(/\/+$/, "")}${path}`
     url.searchParams.set("noLayout", "1")
     url.searchParams.set("embed", "1")
     url.searchParams.set("fitContent", "1")
@@ -85,7 +91,7 @@ export function CompetitionEmbedFrame({
     url.searchParams.set("fontBody", theme.fontBody)
     if (theme.hideBranding) url.searchParams.set("hideBranding", "1")
     return url.toString()
-  }, [competition.id, targetOrgKey, webBase])
+  }, [competition.id, targetOrgKey, webBase, targetOrigin])
 
   useEffect(() => {
     setReady(false)
@@ -93,21 +99,23 @@ export function CompetitionEmbedFrame({
     setContentHeight(undefined)
     lastSentTheme.current = null
     activeFrameOriginRef.current = targetOrigin
-    onEmbedSrcChange(initialEmbedSrc)
+    onEmbedSrcChange(initialEmbedSrc ?? "")
   }, [initialEmbedSrc, targetOrigin, onEmbedSrcChange])
 
   useEffect(() => {
     setShowFrameFallback(false)
+    if (!initialEmbedSrc) return
     const timeout = window.setTimeout(() => setShowFrameFallback(true), 8000)
     return () => window.clearTimeout(timeout)
   }, [initialEmbedSrc, frameVersion])
 
   const postToIframe = useCallback((payload: Record<string, unknown>) => {
     const win = iframeRef.current?.contentWindow
-    if (!win) return
-    win.postMessage(payload, activeFrameOriginRef.current)
+    const origin = activeFrameOriginRef.current
+    if (!win || !targetOrigin || !origin || !isAllowedEmbedOrigin(origin, webBase)) return
+    win.postMessage(payload, origin)
     onIframeMessage("host -> embed", String(payload.type ?? "unknown"), payload)
-  }, [onIframeMessage])
+  }, [onIframeMessage, targetOrigin, webBase])
 
   const sendTheme = useCallback(() => {
     if (lastSentTheme.current === theme) return
@@ -158,12 +166,13 @@ export function CompetitionEmbedFrame({
     setAuthError(null)
     setContentHeight(undefined)
     lastSentTheme.current = null
-    postToIframe({ type: "rc:embed:auth:sso", orgKey: sandboxOrgKey })
+    const message: EmbedSsoMessage = { type: "rc:embed:auth:sso" }
+    postToIframe({ ...message })
   }, [postToIframe, sandboxOrgKey])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      if (targetOrigin !== "*" && !isAllowedEmbedOrigin(event.origin, webBase)) return
+      if (!targetOrigin || !isAllowedEmbedOrigin(event.origin, webBase)) return
       if (event.source !== iframeRef.current?.contentWindow) return
       if (typeof event.data !== "object" || event.data === null) return
       const data = event.data as Record<string, unknown>
@@ -207,6 +216,14 @@ export function CompetitionEmbedFrame({
     setShowFrameFallback(false)
     setAuthError(null)
     postToIframe({ type: "rc:embed:session:reset" })
+  }
+
+  if (!initialEmbedSrc) {
+    return (
+      <div className="embed-view" hidden={hidden}>
+        <div className="error-banner" role="alert">Invalid Rally Cry web base. Use an HTTP or HTTPS URL.</div>
+      </div>
+    )
   }
 
   return (

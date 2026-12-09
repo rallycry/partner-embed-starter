@@ -79,3 +79,17 @@ export interface PostMessageLogEntry {
   type: string
   payload: unknown
 }
+
+export interface EmbedReadyMessage {
+  type: "rc:embed:ready"
+  version: 1
+  competitionId: number
+  authenticated: boolean
+  subject: string | null
+}
+
+export type EmbedAuthState = Pick<EmbedReadyMessage, "authenticated" | "subject">
+
+export interface EmbedSsoMessage {
+  type: "rc:embed:auth:sso"
+}

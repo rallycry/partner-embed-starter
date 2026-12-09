@@ -1,20 +1,36 @@
 import { createHash } from "node:crypto"
-import { describe, expect, it } from "bun:test"
+import { afterAll, describe, expect, it } from "bun:test"
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { createServer, mergeConfig } from "vite"
+import viteConfig from "../vite.config"
 import {
   buildAdminApiKeysUrl,
   encodeConnectionCode,
-  extractTryCloudflareUrl,
-  formatEnvFile,
-  isEphemeralTunnelOrigin,
   isLocalUrl,
-  parseEnvFile,
   resolveBrowserOpenCommand,
 } from "../scripts/quickstart"
+import { ensureOidcClientSecret, formatEnvFile, parseEnvFile } from "../server/localEnv"
+import { isLocalConnectionRequest } from "../server/localConnection"
 import { createStarterServer, mergeEmbedOrigins } from "../server/index"
-import { isAllowedEmbedOrigin } from "../src/components/CompetitionEmbedFrame"
+import { extractTryCloudflareUrl, isEphemeralTunnelOrigin } from "../server/tunnel"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { PARTNER_PRESETS } from "../src/shared/presets"
+import { CompetitionEmbedFrame, embedTargetOrigin, isAllowedEmbedOrigin } from "../src/components/CompetitionEmbedFrame"
 import { decodeJwt } from "jose"
 import { getOidcRuntimeState } from "../server/oidc"
 import { decodeConnectionCode, type FetchLike } from "../server/rallycryClient"
+
+const testDirectory = mkdtempSync(join(tmpdir(), "partner-starter-"))
+const originalSecret = process.env.PARTNER_OIDC_CLIENT_SECRET
+process.env.PARTNER_OIDC_CLIENT_SECRET = "test-only-oidc-secret"
+afterAll(() => {
+  if (originalSecret === undefined) delete process.env.PARTNER_OIDC_CLIENT_SECRET
+  else process.env.PARTNER_OIDC_CLIENT_SECRET = originalSecret
+  rmSync(testDirectory, { recursive: true, force: true })
+})
 
 describe("Connection code decoding", () => {
   it("decodes valid rc_connect_ payloads and rejects malformed tokens", () => {
@@ -65,6 +81,12 @@ describe("Starter server real API integration", () => {
           { status: 200 },
         )
       }
+      if (url === "https://api.rallycry.test/developer/v1/app-connection" && method === "GET") {
+        return Response.json({
+          organizationId: 10, organizationKey: "partner-sandbox", organizationName: "Partner Sandbox",
+          embedOrigins: [], ssoProvider: null,
+        })
+      }
       if (url === "https://api.rallycry.test/developer/v1/app-connection" && method === "PUT") {
         return new Response(
           JSON.stringify({
@@ -108,7 +130,7 @@ describe("Starter server real API integration", () => {
       return new Response("Not found", { status: 404 })
     }
 
-    const app = createStarterServer({ issuerOrigin: "http://localhost:4300", fetchImpl: stubFetch })
+    const app = createStarterServer({ issuerOrigin: "http://localhost:4300", fetchImpl: stubFetch, registrationStatePath: join(testDirectory, "integration.json") })
     const connectCode = `rc_connect_${Buffer.from(
       JSON.stringify({
         v: 1,
@@ -119,7 +141,8 @@ describe("Starter server real API integration", () => {
       }),
     ).toString("base64url")}`
 
-    const connectRes = await app.request("/api/connection", {
+    using server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch })
+    const connectRes = await fetch(new URL("/api/connection", server.url), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ connectionCode: connectCode, publicOrigin: "http://localhost:4300" }),
@@ -136,6 +159,13 @@ describe("Starter server real API integration", () => {
     expect(status.embedOrigins).toEqual(["http://localhost:4300"])
     expect(status.ssoProvider.allowOpaqueSubject).toBe(true)
     expect(calls.some((c) => c.method === "PUT" && c.url.endsWith("/app-connection"))).toBe(true)
+
+    const statusRes = await fetch(new URL("/api/connection", server.url))
+    expect(statusRes.headers.has("access-control-allow-origin")).toBe(false)
+    const statusText = await statusRes.text()
+    expect(statusText).not.toContain("rck_7_secret")
+    expect(statusText).not.toContain(getOidcRuntimeState().clientSecret)
+    expect(JSON.parse(statusText)).toEqual(status)
 
     const compsRes = await app.request("/api/competitions")
     expect(compsRes.status).toBe(200)
@@ -212,6 +242,138 @@ describe("Starter server real API integration", () => {
     expect(new URL(denied.headers.get("location")!).searchParams.get("error")).toBe("access_denied")
   })
 
+  it("persists a registration fingerprint, updates only changed settings, and replaces ephemeral issuers explicitly", async () => {
+    const statePath = join(testDirectory, "registration.json")
+    const puts: Record<string, unknown>[] = []
+    let embedOrigins: string[] = []
+    let ssoProvider: import("../src/shared/types").AppConnectionSsoStatus | null = null
+    let remoteClientId: string | undefined
+    const fetchImpl: FetchLike = async (input, init) => {
+      const url = String(input)
+      const organization = { organizationId: 10, organizationKey: "partner-sandbox", organizationName: "Sandbox" }
+      if (url.endsWith("/me")) {
+        return Response.json({ ...organization, scopes: ["app_connection:write"], embedOrigins, linkedOrganizations: [] })
+      }
+      if (!url.endsWith("/app-connection")) throw new Error("Unexpected API call")
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body))
+        puts.push(body)
+        if (body.ssoProvider && ssoProvider && body.ssoProvider.issuerUrl !== ssoProvider.issuerUrl && !body.replaceIssuer) {
+          return Response.json({ error: { code: "issuer_change_orphans_players", message: "Issuer change would orphan players." } }, { status: 409 })
+        }
+        if (body.embedOrigins) embedOrigins = body.embedOrigins
+        if (body.ssoProvider) {
+          const { clientSecret, ...provider } = body.ssoProvider
+          ssoProvider = { ...provider, id: 3, hasClientSecret: Boolean(clientSecret), allowOpaqueSubject: true, redirectUri: "https://auth.example/callback" }
+          remoteClientId = undefined
+        }
+      }
+      return Response.json({ ...organization, embedOrigins, ssoProvider: ssoProvider && remoteClientId ? { ...ssoProvider, clientId: remoteClientId } : ssoProvider })
+    }
+    const connect = async (publicOrigin: string) => {
+      const app = createStarterServer({ fetchImpl, registrationStatePath: statePath })
+      using server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch })
+      const res = await fetch(new URL("/api/connection", server.url), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ apiBase: "https://api.example", webBase: "https://web.example", apiKey: "rck_test", publicOrigin }),
+      })
+      expect(res.status).toBe(200)
+      return await res.json()
+    }
+    const first = "https://first.trycloudflare.com"
+    const second = "https://second.trycloudflare.com"
+    expect((await connect(first)).registrationError).toBeNull()
+    expect(puts).toHaveLength(1)
+    expect(puts[0]).not.toHaveProperty("replaceIssuer")
+    expect(readFileSync(statePath, "utf8")).not.toContain(getOidcRuntimeState().clientSecret)
+    expect((await connect(first)).registrationError).toBeNull()
+    expect(puts).toHaveLength(1)
+
+    embedOrigins = []
+    expect((await connect(first)).registrationError).toBeNull()
+    expect(puts[1]).toEqual({ embedOrigins: [first] })
+
+    const previousSecret = process.env.PARTNER_OIDC_CLIENT_SECRET
+    try {
+      process.env.PARTNER_OIDC_CLIENT_SECRET = "changed-test-secret"
+      expect((await connect(first)).registrationError).toBeNull()
+      expect(puts[2]).toMatchObject({ ssoProvider: { clientSecret: "changed-test-secret" } })
+      expect((await connect(first)).registrationError).toBeNull()
+      expect(puts).toHaveLength(3)
+      expect((await connect(second)).registrationError).toBeNull()
+      expect(puts[3]).toMatchObject({ replaceIssuer: true, ssoProvider: { issuerUrl: `${second}/partner-oauth` } })
+      const rejected = await connect("https://portal.example")
+      expect(rejected.registrationError).toContain("issuer_change_orphans_players")
+      expect(puts).toHaveLength(5)
+      expect(puts[4]).not.toHaveProperty("replaceIssuer")
+      expect((await connect(second)).registrationError).toBeNull()
+      expect(puts).toHaveLength(5)
+      remoteClientId = "another-client"
+      expect((await connect(second)).registrationError).toBeNull()
+      expect(puts).toHaveLength(6)
+      expect(puts[5]).toMatchObject({ ssoProvider: { clientId: getOidcRuntimeState().clientId } })
+      expect(puts[5]).not.toHaveProperty("replaceIssuer")
+    } finally {
+      process.env.PARTNER_OIDC_CLIENT_SECRET = previousSecret
+    }
+  })
+
+  it("allows only direct loopback connection changes", async () => {
+    const app = createStarterServer({ fetchImpl: async () => { throw new Error("Unexpected API call") } })
+    using server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch })
+    const url = new URL("/api/connection", server.url)
+    for (const method of ["POST", "DELETE"]) {
+      for (const [name, value] of [
+        ["cf-connecting-ip", "203.0.113.1"],
+        ["x-forwarded-for", "203.0.113.1"],
+        ["forwarded", "for=203.0.113.1"],
+        ["x-forwarded-host", "demo.ngrok-free.app"],
+        ["origin", "https://other.example"],
+      ] as const) {
+        const res = await fetch(url, { method, headers: { [name]: value } })
+        expect(res.status).toBe(403)
+        expect(res.headers.has("access-control-allow-origin")).toBe(false)
+      }
+      expect((await app.request("/api/connection", { method })).status).toBe(403)
+    }
+    const localHeaders = new Headers({ host: "localhost:4300", origin: "http://localhost:4300" })
+    expect(isLocalConnectionRequest("192.0.2.1", localHeaders)).toBe(false)
+    expect(isLocalConnectionRequest("::1", localHeaders)).toBe(true)
+    expect(isLocalConnectionRequest("127.0.0.1", new Headers({ host: "demo.trycloudflare.com" }))).toBe(false)
+    expect((await fetch(url, { method: "POST" })).status).toBe(400)
+    expect((await fetch(url, { method: "DELETE" })).status).toBe(200)
+  })
+
+  it("preserves the local mutation policy through the Vite proxy", async () => {
+    const app = createStarterServer({ fetchImpl: async () => { throw new Error("Unexpected API call") } })
+    using backend = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch })
+    const vite = await createServer(mergeConfig(viteConfig, {
+      configFile: false,
+      optimizeDeps: { noDiscovery: true, include: [] },
+      server: {
+        host: "127.0.0.1",
+        port: 0,
+        hmr: false,
+        proxy: { "/api": { target: backend.url.origin } },
+      },
+    }))
+    try {
+      await vite.listen()
+      const address = vite.httpServer?.address()
+      if (!address || typeof address === "string") throw new Error("Vite did not bind a TCP port")
+      const url = `http://127.0.0.1:${address.port}/api/connection`
+      expect((await fetch(url, { method: "POST", headers: { origin: new URL(url).origin } })).status).toBe(400)
+      expect((await fetch(url, { method: "DELETE" })).status).toBe(200)
+      for (const method of ["POST", "DELETE"]) {
+        expect((await fetch(url, { method, headers: { "cf-connecting-ip": "203.0.113.1" } })).status).toBe(403)
+        expect((await fetch(url, { method, headers: { "x-forwarded-for": "203.0.113.1" } })).status).toBe(403)
+      }
+      expect((await fetch(url, { headers: { "x-forwarded-for": "203.0.113.1" } })).status).toBe(200)
+    } finally {
+      await vite.close()
+    }
+  })
+
   it("resolves forwarded tunnel issuer origin dynamically from headers and active connections", async () => {
     const app = createStarterServer({ fetchImpl: async () => new Response("Not found", { status: 404 }) })
     const res = await app.request("/partner-oauth/.well-known/openid-configuration", {
@@ -228,6 +390,19 @@ describe("Starter server real API integration", () => {
 })
 
 describe("Quickstart CLI helpers", () => {
+  it("creates and reuses a private OIDC secret without changing saved settings", () => {
+    const path = join(testDirectory, ".env.local")
+    writeFileSync(path, "RC_CONNECT_CODE=example\n")
+    const secret = ensureOidcClientSecret(path, "")
+    expect(secret).toMatch(/^[\w-]{32}$/)
+    expect(ensureOidcClientSecret(path, "")).toBe(secret)
+    expect(parseEnvFile(readFileSync(path, "utf8"))).toEqual({
+      RC_CONNECT_CODE: "example",
+      PARTNER_OIDC_CLIENT_SECRET: secret,
+    })
+    expect(statSync(path).mode & 0o777).toBe(0o600)
+  })
+
   it("round-trips env files and encoded rc_connect_ payloads", () => {
     const serialized = formatEnvFile({
       RC_CONNECT_CODE: encodeConnectionCode({
@@ -321,5 +496,27 @@ describe("Quickstart CLI helpers", () => {
     expect(isAllowedEmbedOrigin("https://evil.example", "https://dev.rallycry.gg")).toBe(false)
     expect(isAllowedEmbedOrigin("https://dev.rallycry.gg.evil.example", "https://dev.rallycry.gg")).toBe(false)
     expect(isAllowedEmbedOrigin("http://ecac.dev.rallycry.gg", "https://dev.rallycry.gg")).toBe(false)
+  })
+})
+
+describe("Competition embed origin validation", () => {
+  it("renders an error and no iframe for invalid or non-HTTP origins", () => {
+    const renderFrame = (webBase: string) => renderToStaticMarkup(createElement(CompetitionEmbedFrame, {
+      competition: { id: 501, name: "Championship", state: "IN_PROGRESS", organizationKey: "sandbox", organizationName: "Sandbox" },
+      webBase, sandboxOrgKey: "sandbox", ssoLabel: "Partner SSO", theme: PARTNER_PRESETS[0]!.theme,
+      hidden: false, authenticated: false, sessionActionsTarget: null,
+      onIframeMessage: () => { throw new Error("Unexpected postMessage") },
+      onEmbedSrcChange: () => {}, onReadyStateChange: () => {},
+    }))
+    for (const base of ["", "not a URL", "file:///tmp/example", "data:text/html,example", "ftp://example.com", "https://user:password@example.com", "https://example.com/?query=value"]) {
+      expect(embedTargetOrigin(base)).toBeNull()
+      expect(isAllowedEmbedOrigin("https://example.com", base)).toBe(false)
+      const html = renderFrame(base)
+      expect(html).toContain("Invalid Rally Cry web base")
+      expect(html).not.toContain("<iframe")
+    }
+    expect(embedTargetOrigin("https://web.example:8443/")).toBe("https://web.example:8443")
+    expect(embedTargetOrigin("http://localhost:4000")).toBe("http://localhost:4000")
+    expect(renderFrame("https://web.example")).toContain("<iframe")
   })
 })

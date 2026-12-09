@@ -6,6 +6,7 @@ import { InspectorDrawer } from "./components/InspectorDrawer"
 import { PARTNER_PRESETS } from "./shared/presets"
 import type {
   ConnectionStatus,
+  EmbedAuthState,
   EmbedTheme,
   PartnerCompetitionSummary,
   PostMessageLogEntry,
@@ -90,7 +91,7 @@ export function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
 
   const [embedSrc, setEmbedSrc] = useState("")
-  const [embedAuthState, setEmbedAuthState] = useState<{ authenticated: boolean; subject: string | null }>({
+  const [embedAuthState, setEmbedAuthState] = useState<EmbedAuthState>({
     authenticated: false,
     subject: null,
   })
@@ -204,7 +205,17 @@ export function App() {
   }
 
   const handleDisconnect = async () => {
-    await fetch("/api/connection", { method: "DELETE" })
+    setConnectError(null)
+    try {
+      const res = await fetch("/api/connection", { method: "DELETE" })
+      if (!res.ok) {
+        const body = await res.json() as { error?: string }
+        throw new Error(body.error ?? "Failed to disconnect.")
+      }
+    } catch (err) {
+      setConnectError(err instanceof Error ? err.message : "Failed to disconnect.")
+      return
+    }
     setConnection(INITIAL_STATUS)
     setOrgFilter(null)
     setCompetitions([])
@@ -432,8 +443,8 @@ export function App() {
             </div>
           ) : null}
         </form>
-      ) : connection.registrationError ? (
-        <div className="warn-banner">{connection.registrationError}</div>
+      ) : connectError || connection.registrationError ? (
+        <div className="warn-banner" role="alert">{connectError || connection.registrationError}</div>
       ) : null}
 
       <div className="launcher-body">
