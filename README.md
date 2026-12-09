@@ -67,7 +67,7 @@ Connecting uses these calls from `server/index.ts` with your API key:
 
 1. `GET /developer/v1/me` verifies the key and returns your organization key, granted scopes, current `embedOrigins`, and any `linkedOrganizations` connected via private organization affiliation tags.
 2. When the key includes `app_connection:write`, `GET /developer/v1/app-connection` reads the existing embed origins and OIDC provider.
-3. When settings differ, `PUT /developer/v1/app-connection` adds your host origin to `embedOrigins`, allowing it to frame Rally Cry. A fresh setup uses any provider already registered at a different origin. If the organization has no provider, it registers the starter's local `/partner-oauth` provider. The starter keeps a local hash of its registration so it can recognize its own provider and rotate it when its temporary tunnel changes.
+3. When settings differ, `PUT /developer/v1/app-connection` adds your host origin to `embedOrigins`, allowing it to frame Rally Cry. A new Developer API key starts with its own connection. The starter registers its local `/partner-oauth` provider on the same HTTPS tunnel as the launcher. The starter keeps a local hash of its registration so it can rotate its temporary tunnel on a later run. Give each developer their own key so each checkout can run independently.
 
 Only direct loopback clients can connect or disconnect via `POST/DELETE /api/connection`. Forwarded requests (including cloudflared and ngrok), LAN clients, and cross-origin browser requests are refused with 403. The frontend and API use the same origin (Vite proxies the API in development); the server does not enable cross-origin access. `GET /api/connection` reports connection status without the API key or OIDC client secret.
 
