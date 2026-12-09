@@ -1,16 +1,13 @@
 import { useCallback, useEffect, useState } from "react"
-import { HelpCircle, KeyRound, Menu, PlugZap, SlidersHorizontal, Trophy, Unplug } from "lucide-react"
+import { HelpCircle, Menu, PlugZap, SlidersHorizontal, Trophy, Unplug } from "lucide-react"
 import { CompetitionDiscovery } from "./components/CompetitionDiscovery"
 import { CompetitionEmbedFrame } from "./components/CompetitionEmbedFrame"
 import { InspectorDrawer } from "./components/InspectorDrawer"
-import { PARTNER_PERSONAS, PARTNER_PRESETS } from "./shared/presets"
+import { PARTNER_PRESETS } from "./shared/presets"
 import type {
   ConnectionStatus,
-  DataTier,
   EmbedTheme,
-  LastJwtSnapshot,
   PartnerCompetitionSummary,
-  PersonaId,
   PostMessageLogEntry,
 } from "./shared/types"
 
@@ -26,13 +23,10 @@ const INITIAL_STATUS: ConnectionStatus = {
   linkedOrganizations: [],
   ssoProvider: null,
   registrationError: null,
-  activeTier: 1,
-  activePersonaId: "player-primary",
-  personas: PARTNER_PERSONAS,
   ssoLabel: "Partner SSO",
 }
 
-const TOP_NAV_SECTIONS = ["Home", "Games", "Competitions", "Apps", "Shop", "Prize Vault"] as const
+const TOP_NAV_SECTIONS = ["Home", "Games", "Arcade", "Apps", "Shop", "Prize Vault"] as const
 
 function parseHexRgb(hex: string): [number, number, number] | null {
   const normalized = hex.trim().replace(/^#/, "")
@@ -82,7 +76,7 @@ export function App() {
   const [loadingComps, setLoadingComps] = useState(false)
   const [compsError, setCompsError] = useState<string | null>(null)
   const [search, setSearch] = useState("")
-  const [orgFilter, setOrgFilter] = useState("")
+  const [orgFilter, setOrgFilter] = useState<string | null>(null)
   const [stateFilter, setStateFilter] = useState("")
   const [gameFilter, setGameFilter] = useState("")
   const [sortBy, setSortBy] = useState<"featured" | "name">("featured")
@@ -99,42 +93,36 @@ export function App() {
     authenticated: false,
     subject: null,
   })
-  const [lastJwt, setLastJwt] = useState<LastJwtSnapshot | null>(null)
   const [messageLog, setMessageLog] = useState<PostMessageLogEntry[]>([])
 
+  const orgKeyFilter = orgFilter ?? connection.orgKey ?? ""
   const activePreset = PARTNER_PRESETS.find((p) => p.id === selectedPresetId) ?? PARTNER_PRESETS[0]!
-  const activePersona =
-    connection.personas.find((p) => p.id === connection.activePersonaId) ?? PARTNER_PERSONAS[0]!
 
   useEffect(() => {
     const root = document.documentElement.style
     const isLight = theme.mode === "light"
     root.setProperty("--primary", theme.primary)
     root.setProperty("--secondary", theme.secondary)
-    root.setProperty("--on-primary", contrastOnHex(theme.primary))
+    root.setProperty("--on-primary", contrastOnHex(theme.action))
     root.setProperty("--bg", theme.bg)
+    root.setProperty("--action", theme.action)
     root.setProperty("--radius", `${String(theme.radius)}px`)
     root.setProperty("--font-heading", `"${theme.fontHeading}", "Inter", system-ui, sans-serif`)
     root.setProperty("--font-body", `"${theme.fontBody}", "Inter", system-ui, sans-serif`)
     root.setProperty("--active-pill-bg", rgbaFromHex(theme.primary, isLight ? 0.16 : 0.24, "rgba(93, 169, 233, 0.24)"))
-    root.setProperty("--active-pill-fg", isLight ? theme.primary : "#7ec2ff")
+    root.setProperty("--active-pill-fg", isLight ? theme.action : theme.primary)
     root.setProperty("--backdrop-glow", rgbaFromHex(theme.primary, isLight ? 0.08 : 0.11, "rgba(93, 169, 233, 0.11)"))
 
-    const glassAlpha = Math.max(0.72, Math.min(0.98, theme.glass))
+    root.setProperty("--surface-1", rgbaFromHex(theme.surface, theme.glass, theme.surface))
+    root.setProperty("--surface-2", theme.surface)
+    root.setProperty("--surface-3", `color-mix(in srgb, ${theme.surface} 88%, ${isLight ? "black" : "white"})`)
+    root.setProperty("--inspector-bg", theme.surface)
     if (isLight) {
-      root.setProperty("--surface-1", `rgba(255, 255, 255, ${String(glassAlpha)})`)
-      root.setProperty("--surface-2", "#edf1f7")
-      root.setProperty("--surface-3", "#e2e8f2")
       root.setProperty("--text-primary", "#0f172a")
       root.setProperty("--text-secondary", "#475569")
-      root.setProperty("--inspector-bg", "#f8fafc")
     } else {
-      root.setProperty("--surface-1", `rgba(36, 40, 44, ${String(glassAlpha)})`)
-      root.setProperty("--surface-2", "#2b3036")
-      root.setProperty("--surface-3", "#343a41")
       root.setProperty("--text-primary", "#f1f5f9")
       root.setProperty("--text-secondary", "#9aa3ad")
-      root.setProperty("--inspector-bg", "#1d2125")
     }
   }, [theme])
 
@@ -167,34 +155,17 @@ export function App() {
     setConnection(next)
   }, [])
 
-  const refreshOidc = useCallback(async () => {
-    const res = await fetch("/api/oidc/config")
-    if (!res.ok) return
-    const body = (await res.json()) as {
-      activeTier: DataTier
-      activePersonaId: PersonaId
-      lastJwt: LastJwtSnapshot | null
-    }
-    setLastJwt(body.lastJwt)
-    setConnection((prev) => ({
-      ...prev,
-      activeTier: body.activeTier,
-      activePersonaId: body.activePersonaId,
-    }))
-  }, [])
-
   useEffect(() => {
     void refreshConnection()
-    void refreshOidc()
-  }, [refreshConnection, refreshOidc])
+  }, [refreshConnection])
 
   useEffect(() => {
     if (!connection.connected) {
       setCompetitions([])
       return
     }
-    void loadCompetitions(orgFilter, search)
-  }, [connection.connected, orgFilter, search, loadCompetitions])
+    void loadCompetitions(orgKeyFilter, search)
+  }, [connection.connected, orgKeyFilter, search, loadCompetitions])
 
   const handleConnect = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -231,10 +202,10 @@ export function App() {
   const handleDisconnect = async () => {
     await fetch("/api/connection", { method: "DELETE" })
     setConnection(INITIAL_STATUS)
+    setOrgFilter(null)
     setCompetitions([])
     setSelectedCompetition(null)
     setMessageLog([])
-    setLastJwt(null)
   }
 
   const handleSelectPreset = (id: string) => {
@@ -242,26 +213,6 @@ export function App() {
     if (!preset) return
     setSelectedPresetId(preset.id)
     setTheme(preset.theme)
-  }
-
-  const handleOidcChange = async (patch: { activeTier?: DataTier; activePersonaId?: PersonaId }) => {
-    const res = await fetch("/api/oidc/config", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(patch),
-    })
-    if (!res.ok) return
-    const body = (await res.json()) as {
-      activeTier: DataTier
-      activePersonaId: PersonaId
-      lastJwt: LastJwtSnapshot | null
-    }
-    setLastJwt(body.lastJwt)
-    setConnection((prev) => ({
-      ...prev,
-      activeTier: body.activeTier,
-      activePersonaId: body.activePersonaId,
-    }))
   }
 
   const logIframeMessage = useCallback(
@@ -335,9 +286,10 @@ export function App() {
               <button
                 key={label}
                 type="button"
-                className={`floating-nav-item${label === "Competitions" ? " active" : ""}`}
+                disabled={label === "Games" || label === "Shop" || label === "Prize Vault"}
+                className={`floating-nav-item${label === "Arcade" ? " active" : ""}`}
                 onClick={() => {
-                  if (label === "Competitions" || label === "Home") {
+                  if (label === "Arcade" || label === "Home") {
                     setSelectedCompetition(null)
                     setSubTab("all")
                   } else if (label === "Apps") {
@@ -356,7 +308,7 @@ export function App() {
               className={`subnav-item${!selectedCompetition && subTab === "all" ? " active" : ""}`}
               onClick={() => openFirstOrReturn("all")}
             >
-              All Events
+              Browse
             </button>
             <button
               type="button"
@@ -370,7 +322,7 @@ export function App() {
               className={`subnav-item${selectedCompetition !== null || subTab === "embed" ? " active" : ""}`}
               onClick={() => openFirstOrReturn("embed")}
             >
-              Embed View
+              Selected Event
             </button>
           </div>
         </div>
@@ -394,10 +346,10 @@ export function App() {
           >
             <span className={`conn-dot${connection.connected ? " online" : ""}`} />
             <span className="user-pill-text">
-              <strong>{activePersona.handle}</strong>
+              <strong>{embedAuthState.authenticated ? "Demo player" : "Guest"}</strong>
               <small>
                 {connection.connected
-                  ? `${connection.orgName ?? connection.orgKey ?? "Connected"} · Tier ${String(connection.activeTier)}`
+                  ? `${connection.orgName ?? connection.orgKey ?? "Connected"}`
                   : "Disconnected"}
               </small>
             </span>
@@ -488,7 +440,7 @@ export function App() {
           <div className="rail-header">
             <div className="rail-title">Competitions</div>
             <p className="rail-subtitle">
-              Browse live tournaments across your linked Rally Cry organizations.
+              Find your next tournament.
             </p>
           </div>
 
@@ -516,17 +468,6 @@ export function App() {
             >
               In Progress
             </button>
-            <button
-              type="button"
-              className={`rail-pill${stateFilter === "REGISTRATION" ? " active" : ""}`}
-              onClick={() => {
-                setStateFilter("REGISTRATION")
-                setSelectedCompetition(null)
-                setMobileNavOpen(false)
-              }}
-            >
-              Open
-            </button>
           </div>
 
           {orgOptions.length > 0 ? (
@@ -534,7 +475,7 @@ export function App() {
               <div className="rail-label">ORGANIZATIONS</div>
               <button
                 type="button"
-                className={`rail-pill${orgFilter === "" ? " active" : ""}`}
+                className={`rail-pill${orgKeyFilter === "" ? " active" : ""}`}
                 onClick={() => {
                   setOrgFilter("")
                   setSelectedCompetition(null)
@@ -542,13 +483,13 @@ export function App() {
                 }}
                 data-testid="org-filter-all"
               >
-                All linked
+                All organizations
               </button>
               {orgOptions.map((org) => (
                 <button
                   key={org.key}
                   type="button"
-                  className={`rail-pill${orgFilter === org.key ? " active" : ""}`}
+                  className={`rail-pill${orgKeyFilter === org.key ? " active" : ""}`}
                   onClick={() => {
                     setOrgFilter(org.key)
                     setSelectedCompetition(null)
@@ -563,12 +504,6 @@ export function App() {
           ) : null}
 
           <div className="rail-footer">
-            <div className="rail-status">
-              <KeyRound size={13} />
-              <span>
-                Tier {String(connection.activeTier)} · {activePersona.label}
-              </span>
-            </div>
             {connection.inviteUrl ? (
               <a className="tonal-btn compact" href={connection.inviteUrl} target="_blank" rel="noreferrer">
                 <Trophy size={13} /> Open sandbox org invite
@@ -588,10 +523,7 @@ export function App() {
               onBack={() => setSelectedCompetition(null)}
               onIframeMessage={logIframeMessage}
               onEmbedSrcChange={setEmbedSrc}
-              onReadyStateChange={(next) => {
-                setEmbedAuthState(next)
-                if (next.authenticated) void refreshOidc()
-              }}
+              onReadyStateChange={setEmbedAuthState}
             />
           ) : (
             <CompetitionDiscovery
@@ -606,7 +538,7 @@ export function App() {
               onGameFilterChange={setGameFilter}
               sortBy={sortBy}
               onSortByChange={setSortBy}
-              orgFilter={orgFilter}
+              orgFilter={orgKeyFilter}
               onOrgFilterChange={setOrgFilter}
               linkedOrganizations={connection.linkedOrganizations}
               ownOrgKey={connection.orgKey}
@@ -628,9 +560,6 @@ export function App() {
           onSelectPreset={handleSelectPreset}
           theme={theme}
           onThemeChange={(patch) => setTheme((prev) => ({ ...prev, ...patch }))}
-          onOidcChange={(patch) => void handleOidcChange(patch)}
-          onRefreshOidc={() => void refreshOidc()}
-          lastJwt={lastJwt}
           embedSrc={embedSrc}
           embedAuthState={embedAuthState}
           messageLog={messageLog}

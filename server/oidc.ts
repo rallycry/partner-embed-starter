@@ -1,49 +1,42 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { Hono } from "hono"
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from "jose"
-import { PARTNER_PERSONAS } from "../src/shared/presets"
-import type { DataTier, LastJwtSnapshot, PartnerPersona, PersonaId } from "../src/shared/types"
 
-interface AuthCodeRecord {
+interface Claims {
   sub: string
-  handle: string
-  email: string
-  name: string
+  preferred_username?: string
+  name?: string
+  email?: string
+  email_verified?: true
+}
+
+interface Authorization extends Timed {
   clientId: string
   redirectUri: string
+  state: string
   codeChallenge: string
   nonce: string
-  tier: DataTier
+  scopes: Set<string>
+}
+
+interface Timed {
   expiresAt: number
 }
 
-interface AccessTokenRecord {
-  sub: string
-  handle: string
-  email: string
-  name: string
-  tier: DataTier
-}
-
-export interface PartnerOidcRuntimeState {
-  clientId: string
-  clientSecret: string
-  ssoLabel: string
-  activeTier: DataTier
-  activePersonaId: PersonaId
+function remember<T extends Timed>(records: Map<string, T>, record: T) {
+  for (const [key, value] of records) {
+    if (value.expiresAt <= Date.now()) records.delete(key)
+  }
+  const key = randomBytes(24).toString("base64url")
+  records.set(key, record)
+  return key
 }
 
 let keyPairPromise: Promise<{ privateKey: CryptoKey; publicJwk: JWK; kid: string }> | null = null
-const authCodes = new Map<string, AuthCodeRecord>()
-const accessTokens = new Map<string, AccessTokenRecord>()
-let lastIssuedJwt: LastJwtSnapshot | null = null
-
-const runtimeState: PartnerOidcRuntimeState = {
+const runtimeState = {
   clientId: process.env.PARTNER_OIDC_CLIENT_ID ?? "partner-demo-client",
   clientSecret: process.env.PARTNER_OIDC_CLIENT_SECRET ?? randomBytes(24).toString("base64url"),
   ssoLabel: process.env.PARTNER_SSO_LABEL ?? "Partner SSO",
-  activeTier: 1,
-  activePersonaId: "player-primary",
 }
 
 async function getSigningKeys() {
@@ -62,54 +55,8 @@ async function getSigningKeys() {
   return keyPairPromise
 }
 
-export function getOidcRuntimeState(): PartnerOidcRuntimeState {
+export function getOidcRuntimeState() {
   return { ...runtimeState }
-}
-
-export function updateOidcRuntimeState(patch: Partial<Pick<PartnerOidcRuntimeState, "activeTier" | "activePersonaId" | "ssoLabel">>): PartnerOidcRuntimeState {
-  if (patch.activeTier === 1 || patch.activeTier === 2 || patch.activeTier === 3) {
-    runtimeState.activeTier = patch.activeTier
-  }
-  if (patch.activePersonaId && PARTNER_PERSONAS.some((p) => p.id === patch.activePersonaId)) {
-    runtimeState.activePersonaId = patch.activePersonaId
-  }
-  if (typeof patch.ssoLabel === "string" && patch.ssoLabel.trim().length > 0) {
-    runtimeState.ssoLabel = patch.ssoLabel.trim().slice(0, 60)
-  }
-  return getOidcRuntimeState()
-}
-
-export function getActivePersona(): PartnerPersona {
-  return PARTNER_PERSONAS.find((p) => p.id === runtimeState.activePersonaId) ?? PARTNER_PERSONAS[0]!
-}
-
-export function getLastIssuedJwt(): LastJwtSnapshot | null {
-  return lastIssuedJwt
-}
-
-export function resetLastIssuedJwt(): void {
-  lastIssuedJwt = null
-}
-
-export function buildTierClaims(input: {
-  sub: string
-  handle: string | null
-  email: string | null
-  name: string | null
-  tier: DataTier
-}): Record<string, unknown> {
-  const claims: Record<string, unknown> = { sub: input.sub }
-  if (input.tier >= 2 && input.handle) {
-    claims.preferred_username = input.handle
-  }
-  if (input.tier >= 3) {
-    if (input.name) claims.name = input.name
-    if (input.email) {
-      claims.email = input.email
-      claims.email_verified = true
-    }
-  }
-  return claims
 }
 
 function escapeHtml(text: string): string {
@@ -147,65 +94,64 @@ function readTokenClientCredentials(authHeader: string | undefined, body: URLSea
   }
 }
 
-function renderConsentHtml(params: {
-  clientId: string
-  redirectUri: string
-  state: string
-  nonce: string
-  codeChallenge: string
-  persona: PartnerPersona
-  tier: DataTier
-}): string {
-  const claims = buildTierClaims({
-    sub: params.persona.sub,
-    handle: params.persona.handle,
-    email: params.persona.email,
-    name: params.persona.name,
-    tier: params.tier,
-  })
-  const claimsJson = JSON.stringify(claims, null, 2)
+function renderConsentHtml(requestId: string, scopes: ReadonlySet<string>): string {
   return `<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Authorize Partner Account Link</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Connect to Rally Cry</title>
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; background: #0b1120; color: #f1f5f9; display: grid; place-items: center; min-height: 100vh; padding: 20px; }
-    .panel { width: 100%; max-width: 440px; background: #141c2f; border-radius: 14px; padding: 24px; }
-    h1 { margin: 0 0 8px; font-size: 18px; }
-    p { margin: 0 0 14px; color: #94a3b8; font-size: 13px; line-height: 1.5; }
-    .meta { background: #1c2740; border-radius: 10px; padding: 12px 14px; font-size: 13px; margin-bottom: 12px; display: grid; gap: 6px; }
-    .meta-row { display: flex; justify-content: space-between; gap: 12px; }
-    .meta-row span { color: #94a3b8; }
-    pre { margin: 0 0 16px; background: #090e1a; padding: 12px; border-radius: 10px; font-size: 12px; color: #38bdf8; overflow: auto; }
-    .actions { display: flex; gap: 10px; justify-content: flex-end; }
-    button { border: 0; border-radius: 9px; padding: 10px 16px; font-weight: 600; font-size: 13px; cursor: pointer; }
-    .deny { background: #1e293b; color: #cbd5e1; }
-    .approve { background: #2563eb; color: #ffffff; }
+    :root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; background: #151922; color: #f7f8fa; }
+    body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: clamp(16px, 5vw, 36px); }
+    main { width: min(100%, 480px); background: #222936; padding: clamp(20px, 6vw, 36px); border-radius: 16px; }
+    h1 { margin: 0 0 8px; font-size: 1.65rem; line-height: 1.2; }
+    p { margin: 0; color: #c0cad8; }
+    fieldset { padding: 0; border: 0; margin: 24px 0 0; }
+    legend { margin-bottom: 10px; padding: 0; font-weight: 700; }
+    .required, label { padding: 10px 12px; background: #2c3546; border-radius: 8px; }
+    .required { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; font-weight: 600; }
+    .required small, .detail { color: #c0cad8; font-size: .875rem; font-weight: 400; }
+    .detail { margin-top: 6px; }
+    .choices { display: grid; gap: 6px; }
+    label { display: flex; gap: 10px; align-items: center; cursor: pointer; }
+    input { width: 18px; height: 18px; margin: 0; accent-color: #a2d0ff; }
+    .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 28px; }
+    button { padding: 10px 16px; min-height: 44px; border: 0; border-radius: 8px; font: inherit; font-weight: 650; cursor: pointer; }
+    button:focus-visible, input:focus-visible { outline: 2px solid #a2d0ff; outline-offset: 3px; }
+    .deny { background: #344055; color: #fff; }
+    .approve { background: #a2d0ff; color: #142338; }
+    @media (max-width: 420px) {
+      body { padding: 10px; }
+      main { padding: 16px; }
+      fieldset { margin-top: 14px; }
+      .actions { margin-top: 16px; }
+    }
   </style>
 </head>
 <body>
-  <main class="panel">
-    <h1>Continue with ${escapeHtml(runtimeState.ssoLabel)}</h1>
-    <p>Authorizing Rally Cry to authenticate this session using Privacy Tier ${String(params.tier)} claims.</p>
-    <div class="meta">
-      <div class="meta-row"><span>Persona</span><strong>${escapeHtml(params.persona.label)}</strong></div>
-      <div class="meta-row"><span>Email sent</span><strong>${params.tier >= 3 ? "Yes" : "None"}</strong></div>
-    </div>
-    <pre data-testid="oidc-claims-json">${escapeHtml(claimsJson)}</pre>
-    <form method="post" action="/partner-oauth/approve">
-      <input type="hidden" name="client_id" value="${escapeHtml(params.clientId)}" />
-      <input type="hidden" name="redirect_uri" value="${escapeHtml(params.redirectUri)}" />
-      <input type="hidden" name="state" value="${escapeHtml(params.state)}" />
-      <input type="hidden" name="nonce" value="${escapeHtml(params.nonce)}" />
-      <input type="hidden" name="code_challenge" value="${escapeHtml(params.codeChallenge)}" />
-      <input type="hidden" name="persona_id" value="${escapeHtml(params.persona.id)}" />
-      <input type="hidden" name="tier" value="${String(params.tier)}" />
+  <main>
+    <h1>Connect to Rally Cry</h1>
+    <p>${escapeHtml(runtimeState.ssoLabel)} will create a fresh test player for this sign-in. Choose what Rally Cry can receive.</p>
+    <form method="post" action="/partner-oauth/approve" autocomplete="off">
+      <input type="hidden" name="request" value="${requestId}">
+      <fieldset>
+        <legend>Required to sign in</legend>
+        <div class="required">Demo account ID <small>Required</small></div>
+        <p class="detail">Rally Cry uses this ID to recognize your player during this session.</p>
+      </fieldset>
+      ${scopes.has("profile") || scopes.has("email") ? `<fieldset>
+        <legend>Optional information</legend>
+        <div class="choices">
+          ${scopes.has("profile") ? '<label><input type="checkbox" name="handle" value="on"> Demo username</label><label><input type="checkbox" name="name" value="on"> Demo display name</label>' : ""}
+          ${scopes.has("email") ? '<label><input type="checkbox" name="email" value="on"> Demo email address</label>' : ""}
+        </div>
+        <p class="detail">These values are generated for the demo. You can leave every box unchecked.</p>
+      </fieldset>` : ""}
       <div class="actions">
         <button class="deny" type="submit" name="decision" value="deny">Cancel</button>
-        <button class="approve" type="submit" name="decision" value="approve" data-testid="oidc-approve-btn">Authorize Link</button>
+        <button class="approve" type="submit" name="decision" value="approve" data-testid="oidc-approve-btn">Allow and sign in</button>
       </div>
     </form>
   </main>
@@ -213,8 +159,16 @@ function renderConsentHtml(params: {
 </html>`
 }
 
-export function createOidcRouter(issuerBase?: string | (() => string | undefined)) {
+export function createOidcRouter(issuerBase?: string | (() => string | undefined), redirectUri?: () => string | null | undefined) {
   const oidc = new Hono()
+  const requests = new Map<string, Authorization>()
+  const authCodes = new Map<string, Authorization & { claims: Claims }>()
+  const accessTokens = new Map<string, Timed & { claims: Claims }>()
+
+  oidc.use("*", async (c, next) => {
+    await next()
+    c.header("Cache-Control", "no-store")
+  })
 
   const resolveIssuerBase = (reqUrl: string, headers: Headers) => {
     const dynamicBase = typeof issuerBase === "function" ? issuerBase() : issuerBase
@@ -253,72 +207,57 @@ export function createOidcRouter(issuerBase?: string | (() => string | undefined
   })
 
   oidc.get("/authorize", (c) => {
-    const clientId = c.req.query("client_id") ?? ""
-    const redirectUri = c.req.query("redirect_uri") ?? ""
-    const state = c.req.query("state") ?? ""
+    const clientId = c.req.query("client_id")
+    const callback = c.req.query("redirect_uri")
+    const state = c.req.query("state")
     const nonce = c.req.query("nonce") ?? ""
-    const codeChallenge = c.req.query("code_challenge") ?? ""
-    const scope = c.req.query("scope") ?? "openid"
+    const codeChallenge = c.req.query("code_challenge")
+    const scopes = new Set(c.req.query("scope")?.split(/\s+/))
 
-    const scopeTier: DataTier = scope.includes("email") ? 3 : scope.includes("profile") ? 2 : 1
-    const tier = Math.min(runtimeState.activeTier, scopeTier) as DataTier
-    const persona = getActivePersona()
-
-    if (!redirectUri || !state || !codeChallenge || clientId !== runtimeState.clientId) {
+    if (
+      clientId !== runtimeState.clientId || !callback || callback !== redirectUri?.() ||
+      !state || !codeChallenge || !/^[\w-]{43}$/.test(codeChallenge) || !scopes.has("openid") ||
+      c.req.query("response_type") !== "code" || c.req.query("code_challenge_method") !== "S256"
+    ) {
       return c.json({ error: "invalid_request", message: "Invalid OIDC authorization parameters." }, 400)
     }
 
-    return c.html(
-      renderConsentHtml({
-        clientId,
-        redirectUri,
-        state,
-        nonce,
-        codeChallenge,
-        persona,
-        tier,
-      }),
-    )
+    const requestId = remember(requests, {
+      clientId, redirectUri: callback, state, nonce, codeChallenge, scopes, expiresAt: Date.now() + 300_000,
+    })
+    return c.html(renderConsentHtml(requestId, scopes))
   })
 
   oidc.post("/approve", async (c) => {
     const form = await c.req.parseBody()
-    const decision = String(form.decision ?? "deny")
-    const redirectUri = String(form.redirect_uri ?? "")
-    const state = String(form.state ?? "")
-
-    if (!redirectUri) {
-      return c.json({ error: "invalid_request" }, 400)
+    const requestId = typeof form.request === "string" ? form.request : ""
+    const request = requests.get(requestId)
+    requests.delete(requestId)
+    if (!request || request.expiresAt <= Date.now()) {
+      return c.json({ error: "invalid_request", message: "Start sign-in again to get a new consent screen." }, 400)
     }
 
-    const target = new URL(redirectUri)
-    if (decision !== "approve") {
+    const target = new URL(request.redirectUri)
+    target.searchParams.set("state", request.state)
+    if (form.decision !== "approve") {
       target.searchParams.set("error", "access_denied")
-      target.searchParams.set("state", state)
-      return c.redirect(target.toString(), 302)
+      return c.redirect(target.toString(), 303)
     }
 
-    const personaId = String(form.persona_id ?? runtimeState.activePersonaId) as PersonaId
-    const persona = PARTNER_PERSONAS.find((p) => p.id === personaId) ?? getActivePersona()
-    const tier = Math.min(3, Math.max(1, Number(form.tier ?? String(runtimeState.activeTier)))) as DataTier
-    const code = randomBytes(24).toString("base64url")
+    const id = randomBytes(10).toString("hex")
+    const claims: Claims = { sub: `demo-${id}` }
+    if (request.scopes.has("profile")) {
+      if (form.handle === "on") claims.preferred_username = `demo_${id}`
+      if (form.name === "on") claims.name = `Demo Player ${id.slice(0, 6).toUpperCase()}`
+    }
+    if (request.scopes.has("email") && form.email === "on") {
+      claims.email = `demo-${id}@partner.example`
+      claims.email_verified = true
+    }
 
-    authCodes.set(code, {
-      sub: persona.sub,
-      handle: persona.handle,
-      email: persona.email,
-      name: persona.name,
-      clientId: String(form.client_id ?? runtimeState.clientId),
-      redirectUri,
-      codeChallenge: String(form.code_challenge ?? ""),
-      nonce: String(form.nonce ?? ""),
-      tier,
-      expiresAt: Date.now() + 300_000,
-    })
-
+    const code = remember(authCodes, { ...request, claims, expiresAt: Date.now() + 300_000 })
     target.searchParams.set("code", code)
-    target.searchParams.set("state", state)
-    return c.redirect(target.toString(), 302)
+    return c.redirect(target.toString(), 303)
   })
 
   oidc.post("/token", async (c) => {
@@ -349,13 +288,7 @@ export function createOidcRouter(issuerBase?: string | (() => string | undefined
     }
 
     const { privateKey, kid } = await getSigningKeys()
-    const claims = buildTierClaims({
-      sub: record.sub,
-      handle: record.handle,
-      email: record.email,
-      name: record.name,
-      tier: record.tier,
-    })
+    const claims = record.claims
     const issuer = `${resolveIssuerBase(c.req.url, c.req.raw.headers)}/partner-oauth`
     const idToken = await new SignJWT({
       ...claims,
@@ -363,28 +296,13 @@ export function createOidcRouter(issuerBase?: string | (() => string | undefined
     })
       .setProtectedHeader({ alg: "RS256", kid, typ: "JWT" })
       .setIssuer(issuer)
-      .setSubject(record.sub)
+      .setSubject(claims.sub)
       .setAudience(record.clientId)
       .setIssuedAt()
       .setExpirationTime("10m")
       .sign(privateKey)
 
-    const accessToken = randomBytes(24).toString("base64url")
-    accessTokens.set(accessToken, {
-      sub: record.sub,
-      handle: record.handle,
-      email: record.email,
-      name: record.name,
-      tier: record.tier,
-    })
-
-    const [headerB64, payloadB64] = idToken.split(".")
-    lastIssuedJwt = {
-      header: JSON.parse(Buffer.from(headerB64 ?? "", "base64url").toString("utf8")) as Record<string, unknown>,
-      payload: JSON.parse(Buffer.from(payloadB64 ?? "", "base64url").toString("utf8")) as Record<string, unknown>,
-      raw: idToken,
-      issuedAt: new Date().toISOString(),
-    }
+    const accessToken = remember(accessTokens, { claims, expiresAt: Date.now() + 600_000 })
 
     return c.json({
       token_type: "Bearer",
@@ -398,18 +316,10 @@ export function createOidcRouter(issuerBase?: string | (() => string | undefined
     const auth = c.req.header("authorization") ?? ""
     const token = auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : ""
     const record = accessTokens.get(token)
-    if (!record) {
+    if (!record || record.expiresAt <= Date.now()) {
       return c.json({ error: "invalid_token" }, 401)
     }
-    return c.json(
-      buildTierClaims({
-        sub: record.sub,
-        handle: record.handle,
-        email: record.email,
-        name: record.name,
-        tier: record.tier,
-      }),
-    )
+    return c.json(record.claims)
   })
 
   return oidc

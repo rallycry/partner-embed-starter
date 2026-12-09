@@ -1,12 +1,10 @@
-export type DataTier = 1 | 2 | 3
-
-export type PersonaId = "player-primary" | "player-alt" | "captain" | "spectator"
-
 export interface EmbedTheme {
   mode: "dark" | "light"
   primary: string
   secondary: string
   bg: string
+  surface: string
+  action: string
   radius: number
   glass: number
   fontHeading: string
@@ -26,6 +24,8 @@ export interface PartnerCompetitionSummary {
   state: string
   organizationKey: string | null
   organizationName: string | null
+  image?: string | null
+  disambiguatingDescription?: string | null
   bannerImage?: string | null
   cardImage?: string | null
   description?: string | null
@@ -61,9 +61,6 @@ export interface ConnectionStatus {
   linkedOrganizations: LinkedOrganization[]
   ssoProvider: AppConnectionSsoStatus | null
   registrationError: string | null
-  activeTier: DataTier
-  activePersonaId: PersonaId
-  personas: PartnerPersona[]
   ssoLabel: string
 }
 
@@ -73,16 +70,6 @@ export interface PartnerPreset {
   description: string
   brandTitle: string
   theme: EmbedTheme
-  defaultTier: DataTier
-}
-
-export interface PartnerPersona {
-  id: PersonaId
-  label: string
-  sub: string
-  handle: string
-  email: string
-  name: string
 }
 
 export interface PostMessageLogEntry {
@@ -91,11 +78,4 @@ export interface PostMessageLogEntry {
   direction: "host -> embed" | "embed -> host"
   type: string
   payload: unknown
-}
-
-export interface LastJwtSnapshot {
-  header: Record<string, unknown>
-  payload: Record<string, unknown>
-  raw: string
-  issuedAt: string
 }

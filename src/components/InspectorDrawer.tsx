@@ -1,12 +1,9 @@
 import { useState } from "react"
-import { Copy, RefreshCw, X } from "lucide-react"
+import { Copy, X } from "lucide-react"
 import type {
   ConnectionStatus,
-  DataTier,
   EmbedTheme,
-  LastJwtSnapshot,
   PartnerPreset,
-  PersonaId,
   PostMessageLogEntry,
 } from "../shared/types"
 
@@ -19,9 +16,6 @@ interface InspectorDrawerProps {
   onSelectPreset: (id: string) => void
   theme: EmbedTheme
   onThemeChange: (patch: Partial<EmbedTheme>) => void
-  onOidcChange: (patch: { activeTier?: DataTier; activePersonaId?: PersonaId }) => void
-  onRefreshOidc: () => void
-  lastJwt: LastJwtSnapshot | null
   embedSrc: string
   embedAuthState: { authenticated: boolean; subject: string | null }
   messageLog: PostMessageLogEntry[]
@@ -48,9 +42,6 @@ export function InspectorDrawer({
   onSelectPreset,
   theme,
   onThemeChange,
-  onOidcChange,
-  onRefreshOidc,
-  lastJwt,
   embedSrc,
   embedAuthState,
   messageLog,
@@ -68,6 +59,8 @@ iframe.contentWindow.postMessage({
     primary: "${theme.primary}",
     secondary: "${theme.secondary}",
     bg: "${theme.bg}",
+    surface: "${theme.surface}",
+    action: "${theme.action}",
     radius: ${String(theme.radius)},
     glass: ${String(theme.glass)},
     fontHeading: "${theme.fontHeading}",
@@ -147,36 +140,24 @@ iframe.contentWindow.postMessage({
                 ))}
               </select>
             </label>
-            <label className="field-label">
-              Primary hex
-              <input
-                className="text-input"
-                type="text"
-                value={theme.primary}
-                onChange={(e) => onThemeChange({ primary: e.target.value })}
-                data-testid="theme-primary-input"
-              />
-            </label>
-            <label className="field-label">
-              Secondary hex
-              <input
-                className="text-input"
-                type="text"
-                value={theme.secondary}
-                onChange={(e) => onThemeChange({ secondary: e.target.value })}
-                data-testid="theme-secondary-input"
-              />
-            </label>
-            <label className="field-label">
-              Background hex
-              <input
-                className="text-input"
-                type="text"
-                value={theme.bg}
-                onChange={(e) => onThemeChange({ bg: e.target.value })}
-                data-testid="theme-bg-input"
-              />
-            </label>
+            {([
+              ["primary", "Primary"],
+              ["secondary", "Secondary"],
+              ["bg", "Canvas"],
+              ["surface", "Panels"],
+              ["action", "Main actions"],
+            ] as const).map(([key, label]) => (
+              <label key={key} className="field-label">
+                {label}
+                <input
+                  className="color-input"
+                  type="color"
+                  value={theme[key]}
+                  onChange={(event) => onThemeChange({ [key]: event.target.value })}
+                  data-testid={`theme-${key}-input`}
+                />
+              </label>
+            ))}
             <label className="field-label">
               Radius ({theme.radius}px)
               <input
@@ -202,42 +183,7 @@ iframe.contentWindow.postMessage({
         </section>
 
         <section className="inspector-block">
-          <div className="block-head">
-            <h3>OIDC privacy tier</h3>
-            <button type="button" className="tonal-btn compact" onClick={onRefreshOidc}>
-              <RefreshCw size={12} /> Refresh JWT
-            </button>
-          </div>
-          <div className="field-grid">
-            <label className="field-label">
-              Claims released
-              <select
-                className="select-input"
-                value={String(connection.activeTier)}
-                onChange={(e) => onOidcChange({ activeTier: Number(e.target.value) as DataTier })}
-                data-testid="oidc-tier-select"
-              >
-                <option value="1">Tier 1 (sub only, zero PII)</option>
-                <option value="2">Tier 2 (sub + handle)</option>
-                <option value="3">Tier 3 (sub + handle + email)</option>
-              </select>
-            </label>
-            <label className="field-label">
-              Active persona
-              <select
-                className="select-input"
-                value={connection.activePersonaId}
-                onChange={(e) => onOidcChange({ activePersonaId: e.target.value as PersonaId })}
-                data-testid="oidc-persona-select"
-              >
-                {connection.personas.map((persona) => (
-                  <option key={persona.id} value={persona.id}>
-                    {persona.label} ({persona.sub})
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+          <h3>Demo sign-in</h3>
           <div className="kv-list">
             <div className="kv-row">
               <span>Iframe auth</span>
@@ -252,11 +198,6 @@ iframe.contentWindow.postMessage({
               <strong>{connection.ssoProvider?.enabled ? connection.ssoProvider.label : "Not registered"}</strong>
             </div>
           </div>
-          {lastJwt ? (
-            <pre className="code-block" data-testid="last-jwt-payload">
-              {JSON.stringify(lastJwt.payload, null, 2)}
-            </pre>
-          ) : null}
         </section>
 
         <section className="inspector-block">
