@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeft, ExternalLink, KeyRound, LogOut } from "lucide-react"
 import type { EmbedTheme, PartnerCompetitionSummary, PostMessageLogEntry } from "../shared/types"
 
@@ -41,6 +41,9 @@ export function CompetitionEmbedFrame({
   onReadyStateChange,
 }: CompetitionEmbedFrameProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  const retiredFrameRef = useRef<Window | null>(null)
+  const lastSentTheme = useRef<EmbedTheme | null>(null)
+  const [frameVersion, setFrameVersion] = useState(0)
   const [ready, setReady] = useState(false)
   const [authenticated, setAuthenticated] = useState(false)
   const [subject, setSubject] = useState<string | null>(null)
@@ -81,21 +84,27 @@ export function CompetitionEmbedFrame({
   useEffect(() => {
     setReady(false)
     setAuthError(null)
+    lastSentTheme.current = null
     activeFrameOriginRef.current = targetOrigin
     onEmbedSrcChange(initialEmbedSrc)
   }, [initialEmbedSrc, targetOrigin, onEmbedSrcChange])
 
-  const postToIframe = (payload: Record<string, unknown>) => {
+  const postToIframe = useCallback((payload: Record<string, unknown>) => {
     const win = iframeRef.current?.contentWindow
     if (!win) return
     win.postMessage(payload, activeFrameOriginRef.current)
     onIframeMessage("host -> embed", String(payload.type ?? "unknown"), payload)
-  }
+  }, [onIframeMessage])
+
+  const sendTheme = useCallback(() => {
+    if (lastSentTheme.current === theme) return
+    lastSentTheme.current = theme
+    postToIframe({ type: "rc:embed:theme", theme })
+  }, [postToIframe, theme])
 
   useEffect(() => {
-    if (!ready) return
-    postToIframe({ type: "rc:embed:theme", theme })
-  }, [theme])
+    if (ready) sendTheme()
+  }, [ready, sendTheme])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -104,6 +113,7 @@ export function CompetitionEmbedFrame({
       if (typeof event.data !== "object" || event.data === null) return
       const data = event.data as Record<string, unknown>
       if (typeof data.type !== "string" || !data.type.startsWith("rc:embed:")) return
+      if (event.source === retiredFrameRef.current && data.type !== "rc:embed:session:cleared") return
 
       activeFrameOriginRef.current = event.origin
       onIframeMessage("embed -> host", data.type, data)
@@ -115,13 +125,15 @@ export function CompetitionEmbedFrame({
         setAuthenticated(nextAuthed)
         setSubject(nextSubject)
         onReadyStateChange({ authenticated: nextAuthed, subject: nextSubject })
-        postToIframe({ type: "rc:embed:theme", theme })
+        sendTheme()
       } else if (data.type === "rc:embed:session:cleared") {
+        retiredFrameRef.current = iframeRef.current?.contentWindow ?? null
+        lastSentTheme.current = null
         setAuthenticated(false)
         setSubject(null)
         onReadyStateChange({ authenticated: false, subject: null })
         setReady(false)
-        if (iframeRef.current) iframeRef.current.src = initialEmbedSrc
+        setFrameVersion((version) => version + 1)
       } else if (data.type === "rc:embed:auth:error") {
         setAuthError(typeof data.message === "string" ? data.message : "Authentication failed inside embed.")
       }
@@ -129,7 +141,7 @@ export function CompetitionEmbedFrame({
 
     window.addEventListener("message", onMessage)
     return () => window.removeEventListener("message", onMessage)
-  }, [targetOrigin, webBase, initialEmbedSrc, onIframeMessage, onReadyStateChange, theme])
+  }, [targetOrigin, webBase, onIframeMessage, onReadyStateChange, sendTheme])
 
   const triggerPartnerSso = () => {
     setAuthError(null)
@@ -140,6 +152,8 @@ export function CompetitionEmbedFrame({
   }
 
   const resetSession = () => {
+    retiredFrameRef.current = iframeRef.current?.contentWindow ?? null
+    setReady(false)
     setAuthError(null)
     postToIframe({ type: "rc:embed:session:reset" })
   }
@@ -176,6 +190,7 @@ export function CompetitionEmbedFrame({
               type="button"
               className="tonal-btn"
               onClick={resetSession}
+              disabled={!ready}
               data-testid="embed-reset-btn"
             >
               <LogOut size={14} /> End session
@@ -200,9 +215,13 @@ export function CompetitionEmbedFrame({
 
       <div className="embed-frame-shell">
         <iframe
+          key={frameVersion}
           ref={iframeRef}
           title={competition.name ?? "Rally Cry competition"}
           src={initialEmbedSrc}
+          onLoad={() => {
+            lastSentTheme.current = null
+          }}
           allow="clipboard-write"
           data-testid="rc-competition-iframe"
         />
