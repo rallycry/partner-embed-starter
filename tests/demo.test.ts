@@ -12,10 +12,11 @@ import {
 } from "../scripts/quickstart"
 import { createStarterServer, mergeEmbedOrigins } from "../server/index"
 import { isAllowedEmbedOrigin } from "../src/components/CompetitionEmbedFrame"
-import { buildTierClaims } from "../server/oidc"
+import { decodeJwt } from "jose"
+import { getOidcRuntimeState } from "../server/oidc"
 import { decodeConnectionCode, type FetchLike } from "../server/rallycryClient"
 
-describe("Connection code decoding & OIDC tier claims", () => {
+describe("Connection code decoding", () => {
   it("decodes valid rc_connect_ payloads and rejects malformed tokens", () => {
     const encoded = Buffer.from(
       JSON.stringify({
@@ -38,47 +39,10 @@ describe("Connection code decoding & OIDC tier claims", () => {
     expect(() => decodeConnectionCode("invalid")).toThrow()
   })
 
-  it("emits zero PII at Tier 1 and progressive claims at Tiers 2 and 3", () => {
-    expect(
-      buildTierClaims({
-        sub: "partner_usr_01",
-        handle: "alex_m14",
-        email: "alex@partner.example",
-        name: "Alex Morales",
-        tier: 1,
-      }),
-    ).toEqual({ sub: "partner_usr_01" })
-
-    expect(
-      buildTierClaims({
-        sub: "partner_usr_01",
-        handle: "alex_m14",
-        email: "alex@partner.example",
-        name: "Alex Morales",
-        tier: 2,
-      }),
-    ).toEqual({ sub: "partner_usr_01", preferred_username: "alex_m14" })
-
-    expect(
-      buildTierClaims({
-        sub: "partner_usr_01",
-        handle: "alex_m14",
-        email: "alex@partner.example",
-        name: "Alex Morales",
-        tier: 3,
-      }),
-    ).toEqual({
-      sub: "partner_usr_01",
-      preferred_username: "alex_m14",
-      name: "Alex Morales",
-      email: "alex@partner.example",
-      email_verified: true,
-    })
-  })
 })
 
 describe("Starter server real API integration", () => {
-  it("connects via rc_connect_ code, registers app connection, lists linked competitions, and mints Tier-1 OIDC tokens", async () => {
+  it("connects via rc_connect_ code, registers app connection, lists linked competitions, and honors OIDC consent for a new player on each sign-in", async () => {
     const calls: { url: string; method: string; body?: unknown }[] = []
     const stubFetch: FetchLike = async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
@@ -178,36 +142,74 @@ describe("Starter server real API integration", () => {
     const comps = (await compsRes.json()) as { items: { id: number; organizationKey: string }[] }
     expect(comps.items[0]).toMatchObject({ id: 501, organizationKey: "usael" })
 
-    const oidcRes = await app.request("/api/oidc/config")
-    const oidcState = (await oidcRes.json()) as { clientId: string; activeTier: number }
-    expect(oidcState.activeTier).toBe(1)
-
+    const { clientId, clientSecret } = getOidcRuntimeState()
+    const redirectUri = "https://auth.rallycry.test/auth/callback/sso"
     const verifier = "v".repeat(48)
     const challenge = createHash("sha256").update(verifier).digest("base64url")
-    const authRes = await app.request(
-      `/partner-oauth/authorize?client_id=${encodeURIComponent(oidcState.clientId)}&redirect_uri=${encodeURIComponent(
-        "https://auth.rallycry.test/auth/callback/sso",
-      )}&state=st1&nonce=n1&code_challenge=${challenge}&scope=openid`,
-    )
-    expect(authRes.status).toBe(200)
-    const approveRes = await app.request("/partner-oauth/approve", {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        decision: "approve",
-        client_id: oidcState.clientId,
-        redirect_uri: "https://auth.rallycry.test/auth/callback/sso",
+    const authorize = async (scope: string) => {
+      const params = new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        response_type: "code",
         state: "st1",
         nonce: "n1",
         code_challenge: challenge,
-        persona_id: "player-primary",
-        tier: "1",
-      }).toString(),
+        code_challenge_method: "S256",
+        scope,
+      })
+      const response = await app.request(`/partner-oauth/authorize?${params}`)
+      expect(response.status).toBe(200)
+      const form = await response.text()
+      const request = form.match(/name="request" value="([^"]+)"/)?.[1]
+      expect(request).toBeDefined()
+      return { request: request!, form }
+    }
+    const submit = (request: string, selections: Record<string, string>) => app.request("/partner-oauth/approve", {
+      method: "POST",
+      body: new URLSearchParams({ request, ...selections }),
     })
-    expect(approveRes.status).toBe(302)
-    const callbackUrl = new URL(approveRes.headers.get("location") ?? "")
-    const code = callbackUrl.searchParams.get("code") ?? ""
-    expect(code.length).toBeGreaterThan(10)
+    const exchange = async (approval: Response) => {
+      expect(approval.status).toBe(303)
+      const callback = new URL(approval.headers.get("location")!)
+      expect(callback.searchParams.get("state")).toBe("st1")
+      const response = await app.request("/partner-oauth/token", {
+        method: "POST",
+        body: new URLSearchParams({
+          client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri,
+          code: callback.searchParams.get("code")!, code_verifier: verifier,
+        }),
+      })
+      expect(response.status).toBe(200)
+      const tokens = await response.json() as {id_token: string; access_token: string}
+      const { sub, name, email, preferred_username, email_verified, nonce } = decodeJwt(tokens.id_token)
+      expect(nonce).toBe("n1")
+      const info = await app.request("/partner-oauth/userinfo", {
+        headers: { authorization: `Bearer ${tokens.access_token}` },
+      })
+      expect(await info.json()).toEqual(JSON.parse(JSON.stringify({ sub, name, email, preferred_username, email_verified })))
+      return { sub, name, email, preferred_username }
+    }
+    const [minimal, selected] = await Promise.all([authorize("openid profile email"), authorize("openid profile email")])
+    expect(minimal.form.match(/type="checkbox"/g)).toHaveLength(3)
+    expect(minimal.form).not.toContain(" checked")
+    const first = await exchange(await submit(minimal.request, { decision: "approve" }))
+    const second = await exchange(await submit(selected.request, { decision: "approve", email: "on" }))
+    expect(first.sub).toBeDefined()
+    expect(second.sub).not.toBe(first.sub)
+    expect(first.email).toBeUndefined()
+    expect(second.email).toMatch(/@partner\.example$/)
+    expect(second.preferred_username).toBeUndefined()
+    expect(second.name).toBeUndefined()
+    expect((await submit(selected.request, { decision: "approve" })).status).toBe(400)
+
+    const restricted = await authorize("openid profile")
+    expect(restricted.form).not.toContain('name="email"')
+    const third = await exchange(await submit(restricted.request, { decision: "approve", handle: "on", name: "on", email: "on" }))
+    expect(third.email).toBeUndefined()
+    expect(third.name).toStartWith("Demo Player")
+    expect(third.preferred_username).toStartWith("demo_")
+    const denied = await submit((await authorize("openid")).request, { decision: "deny" })
+    expect(new URL(denied.headers.get("location")!).searchParams.get("error")).toBe("access_denied")
   })
 
   it("resolves forwarded tunnel issuer origin dynamically from headers and active connections", async () => {

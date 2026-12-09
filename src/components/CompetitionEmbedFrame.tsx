@@ -69,6 +69,8 @@ export function CompetitionEmbedFrame({
     url.searchParams.set("primary", theme.primary)
     url.searchParams.set("secondary", theme.secondary)
     url.searchParams.set("bg", theme.bg)
+    url.searchParams.set("surface", theme.surface)
+    url.searchParams.set("action", theme.action)
     url.searchParams.set("radius", String(theme.radius))
     url.searchParams.set("glass", String(theme.glass))
     url.searchParams.set("fontHeading", theme.fontHeading)

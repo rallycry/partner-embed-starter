@@ -2,14 +2,10 @@ import { Hono } from "hono"
 import { cors } from "hono/cors"
 import { serveStatic } from "hono/bun"
 import { z } from "zod"
-import { PARTNER_PERSONAS } from "../src/shared/presets"
 import type { AppConnectionSsoStatus, ConnectionStatus, LinkedOrganization } from "../src/shared/types"
 import {
   createOidcRouter,
-  getLastIssuedJwt,
   getOidcRuntimeState,
-  resetLastIssuedJwt,
-  updateOidcRuntimeState,
 } from "./oidc"
 import { decodeConnectionCode, RallyCryApiError, RallyCryPartnerClient, type FetchLike } from "./rallycryClient"
 
@@ -76,12 +72,6 @@ const ConnectInputSchema = z.union([
   }),
 ])
 
-const OidcConfigInputSchema = z.object({
-  activeTier: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
-  activePersonaId: z.enum(["player-primary", "player-alt", "captain", "spectator"]).optional(),
-  ssoLabel: z.string().min(1).max(60).optional(),
-})
-
 function requestPublicOrigin(reqUrl: string, override?: string): string {
   if (override) return override.replace(/\/+$/, "")
   const envOrigin = process.env.PUBLIC_ORIGIN
@@ -103,9 +93,6 @@ function buildStatus(connection: StoredConnection | null): ConnectionStatus {
     linkedOrganizations: connection?.linkedOrganizations ?? [],
     ssoProvider: connection?.ssoProvider ?? null,
     registrationError: connection?.registrationError ?? null,
-    activeTier: oidc.activeTier,
-    activePersonaId: oidc.activePersonaId,
-    personas: PARTNER_PERSONAS,
     ssoLabel: oidc.ssoLabel,
   }
 }
@@ -220,7 +207,10 @@ export function createStarterServer(options?: {
   )
 
   app.get("/health", (c) => c.json({ ok: true }))
-  app.route("/partner-oauth", createOidcRouter(() => options?.issuerOrigin ?? activePublicOrigin ?? undefined))
+  app.route("/partner-oauth", createOidcRouter(
+  () => options?.issuerOrigin ?? activePublicOrigin ?? undefined,
+  () => activeConnection?.ssoProvider?.redirectUri ?? process.env.PARTNER_OIDC_REDIRECT_URI,
+))
 
   app.get("/api/connection", async (c) => {
     if (startupConnectPromise) await startupConnectPromise
@@ -251,7 +241,6 @@ export function createStarterServer(options?: {
 
   app.delete("/api/connection", (c) => {
     activeConnection = null
-    resetLastIssuedJwt()
     return c.json(buildStatus(null))
   })
 
@@ -277,26 +266,6 @@ export function createStarterServer(options?: {
       }
       return c.json({ error: err instanceof Error ? err.message : "Failed to fetch competitions." }, 502)
     }
-  })
-
-  app.get("/api/oidc/config", (c) =>
-    c.json({
-      ...getOidcRuntimeState(),
-      lastJwt: getLastIssuedJwt(),
-    }),
-  )
-
-  app.post("/api/oidc/config", async (c) => {
-    const raw = await c.req.json().catch(() => null)
-    const parsed = OidcConfigInputSchema.safeParse(raw)
-    if (!parsed.success) {
-      return c.json({ error: "Invalid OIDC config." }, 400)
-    }
-    const next = updateOidcRuntimeState(parsed.data)
-    return c.json({
-      ...next,
-      lastJwt: getLastIssuedJwt(),
-    })
   })
 
   if (process.env.NODE_ENV === "production") {

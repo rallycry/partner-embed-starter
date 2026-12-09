@@ -22,7 +22,7 @@ interface CompetitionDiscoveryProps {
 }
 
 function artworkFor(comp: PartnerCompetitionSummary): string | null {
-  return comp.bannerImage || comp.cardImage || comp.game?.image || null
+  return comp.bannerImage || comp.cardImage || comp.image || comp.game?.image || null
 }
 
 function formatStateLabel(state: string): string {
@@ -88,15 +88,13 @@ export function CompetitionDiscovery({
   return (
     <div className="discovery-view">
       <div className="discovery-hero-head">
-        <h1 className="discovery-headline">
-          Discover {String(sorted.length)} {sorted.length === 1 ? "competition" : "competitions"} available
-        </h1>
         <div className="search-wrap centered">
           <Search size={15} className="search-icon" />
           <input
             className="search-input"
             type="search"
-            placeholder="Search competition"
+            placeholder="Search competitions"
+            aria-label="Search competitions"
             data-testid="discovery-search"
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
@@ -105,11 +103,11 @@ export function CompetitionDiscovery({
       </div>
 
       <div className="game-strip-bar">
-        <div className="game-strip" role="tablist" aria-label="Filter by game">
+        <div className="game-strip" role="group" aria-label="Filter by game">
           <button
             type="button"
             className={`game-pill${gameFilter === "" ? " active" : ""}`}
-            onClick={() => onGameFilterChange("")}
+            aria-pressed={gameFilter === ""} onClick={() => onGameFilterChange("")}
           >
             All Games
           </button>
@@ -118,7 +116,7 @@ export function CompetitionDiscovery({
               key={game.id}
               type="button"
               className={`game-pill${gameFilter === game.id ? " active" : ""}`}
-              onClick={() => onGameFilterChange(game.id)}
+              aria-pressed={gameFilter === game.id} onClick={() => onGameFilterChange(game.id)}
             >
               {game.name}
             </button>
@@ -178,14 +176,13 @@ export function CompetitionDiscovery({
                   <span>{formatStateLabel(featured.state)}</span>
                   {featured.game?.name ? <span>{featured.game.name}</span> : null}
                 </div>
-                <p className="featured-desc">
-                  {featured.description?.trim() ||
-                    "Open the embedded single-page tournament experience with live brackets, registration, and OIDC sign-in."}
-                </p>
+                {featured.description || featured.disambiguatingDescription ? (
+                  <p className="featured-desc">{featured.description || featured.disambiguatingDescription}</p>
+                ) : null}
                 <div className="featured-foot">
                   <span className="pill">{featured.organizationName ?? featured.organizationKey ?? "Org"}</span>
                   <span className="open-cue">
-                    Open single-page embed <ChevronRight size={14} />
+                    View competition <ChevronRight size={14} />
                   </span>
                 </div>
               </div>
@@ -221,7 +218,7 @@ export function CompetitionDiscovery({
                       </div>
                       <div className="comp-card-title">{comp.name ?? `Competition #${String(comp.id)}`}</div>
                       <div className="comp-card-foot">
-                        <span>Open embed</span>
+                        <span>View competition</span>
                         <ChevronRight size={14} />
                       </div>
                     </div>

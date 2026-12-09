@@ -8,7 +8,8 @@
   --inspector-bg: #1d2125;
   --text-primary: #f1f5f9;
   --text-secondary: #9aa3ad;
-  --primary: #5da9e9;
+  --primary: #83b9f2;
+  --action: #a2d0ff;
   --secondary: #365570;
   --on-primary: #0b1622;
   --active-pill-bg: rgba(93, 169, 233, 0.24);
@@ -280,9 +281,9 @@ button {
 }
 
 .filter-rail {
-  width: 216px;
+  width: clamp(210px, 22vw, 300px);
   flex-shrink: 0;
-  padding: 16px 14px 20px 24px;
+  padding: 38px 20px 20px clamp(24px, 3vw, 48px);
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -298,7 +299,7 @@ button {
 
 .rail-title {
   font-family: var(--font-heading);
-  font-size: 22px;
+  font-size: clamp(22px, 2.4vw, 34px);
   font-weight: 700;
 }
 
@@ -352,14 +353,6 @@ button {
   padding-top: 12px;
 }
 
-.rail-status {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
 .main-stage {
   flex: 1;
   min-width: 0;
@@ -382,15 +375,6 @@ button {
   align-items: center;
   gap: 14px;
   padding: 6px 0 4px;
-}
-
-.discovery-headline {
-  margin: 0;
-  font-family: var(--font-heading);
-  font-size: 26px;
-  font-weight: 700;
-  text-align: center;
-  letter-spacing: -0.01em;
 }
 
 .search-wrap {
@@ -490,13 +474,13 @@ button {
 
 .featured-comp-card {
   display: grid;
-  grid-template-columns: minmax(260px, 390px) 1fr;
-  gap: 20px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(16px, 2.4vw, 28px);
   border: 0;
   border-radius: var(--radius);
   background: var(--surface-1);
   backdrop-filter: blur(14px);
-  padding: 16px;
+  padding: clamp(12px, 2vw, 22px);
   text-align: left;
   transition: background-color 0.16s ease, transform 0.16s ease;
 }
@@ -539,8 +523,8 @@ button {
 .featured-title {
   margin: 2px 0 0;
   font-family: var(--font-heading);
-  font-size: 20px;
-  font-weight: 600;
+  font-size: clamp(20px, 2.2vw, 28px);
+  font-weight: 650;
 }
 
 .featured-desc {
@@ -690,7 +674,7 @@ button {
 }
 
 .tonal-btn.primary {
-  background: var(--primary);
+  background: var(--action);
   color: var(--on-primary);
   font-weight: 600;
 }
@@ -1012,5 +996,32 @@ button {
 
   .connect-bar {
     margin: 4px 12px 0;
+  }
+}
+
+.color-input {
+  width: 100%;
+  min-height: 36px;
+  padding: 3px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.floating-nav-item:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+@media (max-width: 600px) {
+  .game-strip {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .game-pill {
+    flex-shrink: 0;
   }
 }
