@@ -122,6 +122,12 @@ function renderConsentHtml(requestId: string, scopes: ReadonlySet<string>): stri
     button:focus-visible, input:focus-visible { outline: 2px solid #a2d0ff; outline-offset: 3px; }
     .deny { background: #344055; color: #fff; }
     .approve { background: #a2d0ff; color: #142338; }
+    @media (max-width: 420px) {
+      body { padding: 10px; }
+      main { padding: 16px; }
+      fieldset { margin-top: 14px; }
+      .actions { margin-top: 16px; }
+    }
   </style>
 </head>
 <body>

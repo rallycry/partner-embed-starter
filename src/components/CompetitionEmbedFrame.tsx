@@ -41,7 +41,6 @@ export function CompetitionEmbedFrame({
   onReadyStateChange,
 }: CompetitionEmbedFrameProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
-  const [iframeHeight, setIframeHeight] = useState(720)
   const [ready, setReady] = useState(false)
   const [authenticated, setAuthenticated] = useState(false)
   const [subject, setSubject] = useState<string | null>(null)
@@ -96,7 +95,7 @@ export function CompetitionEmbedFrame({
   useEffect(() => {
     if (!ready) return
     postToIframe({ type: "rc:embed:theme", theme })
-  }, [ready, theme])
+  }, [theme])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -116,12 +115,13 @@ export function CompetitionEmbedFrame({
         setAuthenticated(nextAuthed)
         setSubject(nextSubject)
         onReadyStateChange({ authenticated: nextAuthed, subject: nextSubject })
-      } else if (data.type === "rc:embed:height" && typeof data.height === "number") {
-        setIframeHeight(Math.max(480, Math.min(2400, data.height)))
+        postToIframe({ type: "rc:embed:theme", theme })
       } else if (data.type === "rc:embed:session:cleared") {
         setAuthenticated(false)
         setSubject(null)
         onReadyStateChange({ authenticated: false, subject: null })
+        setReady(false)
+        if (iframeRef.current) iframeRef.current.src = initialEmbedSrc
       } else if (data.type === "rc:embed:auth:error") {
         setAuthError(typeof data.message === "string" ? data.message : "Authentication failed inside embed.")
       }
@@ -129,7 +129,7 @@ export function CompetitionEmbedFrame({
 
     window.addEventListener("message", onMessage)
     return () => window.removeEventListener("message", onMessage)
-  }, [targetOrigin, webBase, onIframeMessage, onReadyStateChange])
+  }, [targetOrigin, webBase, initialEmbedSrc, onIframeMessage, onReadyStateChange, theme])
 
   const triggerPartnerSso = () => {
     setAuthError(null)
@@ -160,15 +160,17 @@ export function CompetitionEmbedFrame({
           </div>
         </div>
         <div className="embed-actions">
-          <button
-            type="button"
-            className="tonal-btn primary"
-            onClick={triggerPartnerSso}
-            disabled={!ready || !sandboxOrgKey}
-            data-testid="embed-sso-btn"
-          >
-            <KeyRound size={14} /> Sign in with {ssoLabel}
-          </button>
+          {!authenticated ? (
+            <button
+              type="button"
+              className="tonal-btn primary"
+              onClick={triggerPartnerSso}
+              disabled={!ready || !sandboxOrgKey}
+              data-testid="embed-sso-btn"
+            >
+              <KeyRound size={14} /> Sign in with {ssoLabel}
+            </button>
+          ) : null}
           {authenticated ? (
             <button
               type="button"
@@ -201,7 +203,6 @@ export function CompetitionEmbedFrame({
           ref={iframeRef}
           title={competition.name ?? "Rally Cry competition"}
           src={initialEmbedSrc}
-          style={{ height: `${String(iframeHeight)}px` }}
           allow="clipboard-write"
           data-testid="rc-competition-iframe"
         />
