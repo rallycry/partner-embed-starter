@@ -122,6 +122,7 @@ export class RallyCryPartnerClient {
 
   async updateAppConnection(payload: {
     embedOrigins?: string[]
+    replaceIssuer?: boolean
     ssoProvider?: {
       label: string
       issuerUrl: string

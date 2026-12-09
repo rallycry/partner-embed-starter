@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { Hono } from "hono"
+import { ensureOidcClientSecret } from "./localEnv"
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from "jose"
 
 interface Claims {
@@ -35,7 +36,9 @@ function remember<T extends Timed>(records: Map<string, T>, record: T) {
 let keyPairPromise: Promise<{ privateKey: CryptoKey; publicJwk: JWK; kid: string }> | null = null
 const runtimeState = {
   clientId: process.env.PARTNER_OIDC_CLIENT_ID ?? "partner-demo-client",
-  clientSecret: process.env.PARTNER_OIDC_CLIENT_SECRET ?? randomBytes(24).toString("base64url"),
+  get clientSecret() {
+    return process.env.PARTNER_OIDC_CLIENT_SECRET ||= ensureOidcClientSecret()
+  },
   ssoLabel: process.env.PARTNER_SSO_LABEL ?? "Partner SSO",
 }
 

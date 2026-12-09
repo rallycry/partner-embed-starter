@@ -2,6 +2,7 @@ import { useState } from "react"
 import { Copy, X } from "lucide-react"
 import type {
   ConnectionStatus,
+  EmbedAuthState,
   EmbedTheme,
   PartnerPreset,
   PostMessageLogEntry,
@@ -17,7 +18,7 @@ interface InspectorDrawerProps {
   theme: EmbedTheme
   onThemeChange: (patch: Partial<EmbedTheme>) => void
   embedSrc: string
-  embedAuthState: { authenticated: boolean; subject: string | null }
+  embedAuthState: EmbedAuthState
   sessionActionsRef: (target: HTMLDivElement | null) => void
   messageLog: PostMessageLogEntry[]
 }
@@ -71,8 +72,7 @@ iframe.contentWindow.postMessage({
 }, rcOrigin);
 
 iframe.contentWindow.postMessage({
-  type: "rc:embed:auth:sso",
-  orgKey: "${connection.orgKey ?? "partner-sandbox"}"
+  type: "rc:embed:auth:sso"
 }, rcOrigin);`
 
   const copySnippet = () => {
@@ -191,7 +191,7 @@ iframe.contentWindow.postMessage({
               <span>Iframe auth</span>
               <strong data-testid="embed-auth-status">
                 {embedAuthState.authenticated
-                  ? `Authenticated (${embedAuthState.subject ?? "no subject"})`
+                  ? `Authenticated (${embedAuthState.subject ? `partner sub: ${embedAuthState.subject}` : "no partner subject"})`
                   : "Signed out"}
               </strong>
             </div>

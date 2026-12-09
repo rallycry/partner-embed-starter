@@ -1,6 +1,7 @@
 import { Hono } from "hono"
-import { cors } from "hono/cors"
 import { serveStatic } from "hono/bun"
+import { isLocalConnectionRequest } from "./localConnection"
+import { readRegistrationState, registrationFingerprint, registrationKey, saveRegistrationState } from "./registrationState"
 import { z } from "zod"
 import type { AppConnectionSsoStatus, ConnectionStatus, LinkedOrganization } from "../src/shared/types"
 import {
@@ -9,25 +10,14 @@ import {
 } from "./oidc"
 import { decodeConnectionCode, RallyCryApiError, RallyCryPartnerClient, type FetchLike } from "./rallycryClient"
 
-import { extractTryCloudflareUrl, isEphemeralTunnelOrigin } from "../scripts/quickstart"
+import { isEphemeralTunnelOrigin, tunnelProviderKind } from "./tunnel"
 
 const PORT = Number(process.env.PORT ?? (process.env.NODE_ENV === "production" ? "4300" : "4301"))
 const MAX_EMBED_ORIGINS = 10
 
-function tunnelProviderKind(origin: string): "trycloudflare" | "ngrok" | null {
-  try {
-    const host = new URL(origin).hostname.toLowerCase()
-    if (host.endsWith(".trycloudflare.com")) return "trycloudflare"
-    if (host.endsWith(".ngrok-free.app") || host.endsWith(".ngrok.io")) return "ngrok"
-    return null
-  } catch {
-    return null
-  }
-}
-
 export function mergeEmbedOrigins(existing: readonly string[], nextOrigin: string): string[] {
   const normalizedNext = nextOrigin.replace(/\/+$/, "")
-  const nextProvider = isEphemeralTunnelOrigin(normalizedNext) ? tunnelProviderKind(normalizedNext) : null
+  const nextProvider = tunnelProviderKind(normalizedNext)
   const kept: string[] = []
   for (const entry of existing) {
     const clean = entry.replace(/\/+$/, "")
@@ -40,8 +30,6 @@ export function mergeEmbedOrigins(existing: readonly string[], nextOrigin: strin
     ? combined.slice(combined.length - MAX_EMBED_ORIGINS)
     : combined
 }
-
-export { extractTryCloudflareUrl, isEphemeralTunnelOrigin }
 
 interface StoredConnection {
   apiBase: string
@@ -73,14 +61,15 @@ const ConnectInputSchema = z.union([
 ])
 
 function requestPublicOrigin(reqUrl: string, override?: string): string {
-  if (override) return override.replace(/\/+$/, "")
   const envOrigin = process.env.PUBLIC_ORIGIN
   if (envOrigin) return envOrigin.replace(/\/+$/, "")
+  if (override) return override.replace(/\/+$/, "")
   return new URL(reqUrl).origin
 }
 
 function buildStatus(connection: StoredConnection | null): ConnectionStatus {
   const oidc = getOidcRuntimeState()
+  const provider = connection?.ssoProvider
   return {
     connected: connection !== null,
     apiBase: connection?.apiBase ?? "",
@@ -91,7 +80,17 @@ function buildStatus(connection: StoredConnection | null): ConnectionStatus {
     scopes: connection?.scopes ?? [],
     embedOrigins: connection?.embedOrigins ?? [],
     linkedOrganizations: connection?.linkedOrganizations ?? [],
-    ssoProvider: connection?.ssoProvider ?? null,
+    ssoProvider: provider ? {
+      id: provider.id,
+      label: provider.label,
+      issuerUrl: provider.issuerUrl,
+      clientId: provider.clientId,
+      enabled: provider.enabled,
+      allowOpaqueSubject: provider.allowOpaqueSubject,
+      tokenAuthMethod: provider.tokenAuthMethod,
+      hasClientSecret: provider.hasClientSecret,
+      redirectUri: provider.redirectUri,
+    } : null,
     registrationError: connection?.registrationError ?? null,
     ssoLabel: oidc.ssoLabel,
   }
@@ -100,8 +99,10 @@ function buildStatus(connection: StoredConnection | null): ConnectionStatus {
 export function createStarterServer(options?: {
   issuerOrigin?: string
   fetchImpl?: FetchLike
+  registrationStatePath?: string
 }) {
-  const app = new Hono()
+  const registrationStatePath = options?.registrationStatePath ?? ".oidc-registration.json"
+  const app = new Hono<{ Bindings: Bun.Server<unknown> }>()
   let activeConnection: StoredConnection | null = null
   let activePublicOrigin: string | null = null
   let startupConnectPromise: Promise<unknown> | null = null
@@ -125,22 +126,45 @@ export function createStarterServer(options?: {
 
     if (me.scopes.includes("app_connection:write")) {
       try {
-        const mergedOrigins = mergeEmbedOrigins(me.embedOrigins, activePublicOrigin)
-        const registered = await client.updateAppConnection({
-          embedOrigins: mergedOrigins,
-          ssoProvider: {
-            label: oidc.ssoLabel,
-            issuerUrl: `${activePublicOrigin}/partner-oauth`,
-            clientId: oidc.clientId,
-            clientSecret: oidc.clientSecret,
-            enabled: true,
-            tokenAuthMethod: "CLIENT_SECRET_BASIC",
-          },
-        })
-        embedOrigins = registered.embedOrigins
-        ssoProvider = registered.ssoProvider
+        const current = await client.getAppConnection()
+        embedOrigins = current.embedOrigins
+        ssoProvider = current.ssoProvider
+        const mergedOrigins = mergeEmbedOrigins(embedOrigins, activePublicOrigin)
+        const provider = {
+          label: oidc.ssoLabel,
+          issuerUrl: `${activePublicOrigin}/partner-oauth`,
+          clientId: oidc.clientId,
+          clientSecret: oidc.clientSecret,
+          enabled: true,
+          tokenAuthMethod: "CLIENT_SECRET_BASIC" as const,
+        }
+        const key = registrationKey(params.apiBase, me.organizationId)
+        const storedFingerprint = readRegistrationState(registrationStatePath)[key]
+        const unchanged = ssoProvider
+          && ssoProvider.issuerUrl === provider.issuerUrl
+          && ssoProvider.clientId === provider.clientId
+          && ssoProvider.hasClientSecret
+          && storedFingerprint === registrationFingerprint(provider, ssoProvider)
+        const originsChanged = mergedOrigins.length !== embedOrigins.length
+          || mergedOrigins.some((origin) => !embedOrigins.includes(origin))
+        if (!unchanged || originsChanged) {
+          const issuerChanged = ssoProvider !== null && ssoProvider.issuerUrl !== provider.issuerUrl
+          const registered = await client.updateAppConnection({
+            ...(originsChanged ? { embedOrigins: mergedOrigins } : {}),
+            ...(!unchanged ? { ssoProvider: provider } : {}),
+            ...(issuerChanged && isEphemeralTunnelOrigin(activePublicOrigin) ? { replaceIssuer: true } : {}),
+          })
+          embedOrigins = registered.embedOrigins
+          ssoProvider = registered.ssoProvider
+          if (!unchanged && ssoProvider) {
+            saveRegistrationState(registrationStatePath, key, registrationFingerprint(provider, ssoProvider))
+          }
+        }
       } catch (err) {
-        registrationError = err instanceof Error ? err.message : "Failed to register app connection."
+        const message = err instanceof RallyCryApiError
+          ? `${err.code}: ${err.message}`
+          : err instanceof Error ? err.message : "Failed to register app connection."
+        registrationError = message.replaceAll(params.apiKey, "[redacted]").replaceAll(oidc.clientSecret, "[redacted]")
       }
     } else {
       registrationError = "API key lacks app_connection:write; register embed origins and SSO manually."
@@ -197,14 +221,15 @@ export function createStarterServer(options?: {
     }
   }
 
-  app.use(
-    "*",
-    cors({
-      origin: "*",
-      allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-      allowHeaders: ["Content-Type", "Authorization"],
-    }),
-  )
+  app.use("/api/connection", async (c, next) => {
+    if (c.req.method === "POST" || c.req.method === "DELETE") {
+      const address = c.env?.requestIP(c.req.raw)?.address
+      if (!isLocalConnectionRequest(address, c.req.raw.headers)) {
+        return c.json({ error: "Change the connection from the local starter only." }, 403)
+      }
+    }
+    await next()
+  })
 
   app.get("/health", (c) => c.json({ ok: true }))
   app.route("/partner-oauth", createOidcRouter(

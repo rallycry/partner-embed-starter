@@ -1,6 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { type ChildProcess, spawn } from "node:child_process"
-import { resolve } from "node:path"
 import { createInterface } from "node:readline/promises"
 import {
   decodeConnectionCode,
@@ -8,37 +6,8 @@ import {
   RallyCryPartnerClient,
 } from "../server/rallycryClient"
 
-const ENV_FILE_PATH = resolve(process.cwd(), ".env.local")
-
-export function parseEnvFile(content: string): Record<string, string> {
-  const result: Record<string, string> = {}
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim()
-    if (!line || line.startsWith("#")) continue
-    const eqIndex = line.indexOf("=")
-    if (eqIndex <= 0) continue
-    const key = line.slice(0, eqIndex).trim()
-    let value = line.slice(eqIndex + 1).trim()
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1)
-    }
-    if (key) result[key] = value
-  }
-  return result
-}
-
-export function formatEnvFile(values: Record<string, string | undefined>): string {
-  const lines: string[] = []
-  for (const [key, value] of Object.entries(values)) {
-    if (typeof value !== "string" || value.length === 0) continue
-    const clean = value.replace(/[\r\n]/g, "")
-    lines.push(`${key}=${clean}`)
-  }
-  return lines.length > 0 ? `${lines.join("\n")}\n` : ""
-}
+import { extractTryCloudflareUrl, isEphemeralTunnelOrigin } from "../server/tunnel"
+import { ensureOidcClientSecret, readLocalEnv, writeLocalEnv } from "../server/localEnv"
 
 export function encodeConnectionCode(config: DecodedConnectionConfig): string {
   const payload = {
@@ -59,24 +28,6 @@ export function isLocalUrl(rawUrl: string): boolean {
   } catch {
     return false
   }
-}
-
-export function isEphemeralTunnelOrigin(origin: string): boolean {
-  try {
-    const hostname = new URL(origin).hostname.toLowerCase()
-    return (
-      hostname.endsWith(".trycloudflare.com") ||
-      hostname.endsWith(".ngrok-free.app") ||
-      hostname.endsWith(".ngrok.io")
-    )
-  } catch {
-    return false
-  }
-}
-
-export function extractTryCloudflareUrl(text: string): string | null {
-  const match = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/i)
-  return match ? match[0].toLowerCase() : null
 }
 
 export function resolveBrowserOpenCommand(url: string, platform: NodeJS.Platform = process.platform): string[] | null {
@@ -273,14 +224,6 @@ async function promptFreshConfig(
         orgKey: me.organizationKey ?? candidate.orgKey,
       }
       const connectCode = encodeConnectionCode(finalConfig)
-      writeFileSync(
-        ENV_FILE_PATH,
-        formatEnvFile({
-          RC_CONNECT_CODE: connectCode,
-        }),
-        { mode: 0o600 },
-      )
-      process.stdout.write("Saved connection settings to .env.local\n")
       return {
         connectCode,
         apiBase: finalConfig.apiBase,
@@ -388,16 +331,6 @@ async function resolveRemotePublicOrigin(
     return {}
   }
   const cleanOrigin = originAnswer.replace(/\/+$/, "")
-  if (resolved.connectCode && !isEphemeralTunnelOrigin(cleanOrigin)) {
-    writeFileSync(
-      ENV_FILE_PATH,
-      formatEnvFile({
-        RC_CONNECT_CODE: resolved.connectCode,
-        PUBLIC_ORIGIN: cleanOrigin,
-      }),
-      { mode: 0o600 },
-    )
-  }
   return { publicOrigin: cleanOrigin }
 }
 
@@ -412,8 +345,10 @@ async function runQuickstart(): Promise<void> {
   let resolved: QuickstartConfig | null = null
   let tunnelProcess: ChildProcess | undefined
   try {
-    if (!reconfigure && existsSync(ENV_FILE_PATH)) {
-      const saved = configFromEnvMap(parseEnvFile(readFileSync(ENV_FILE_PATH, "utf8")))
+    const clientSecret = ensureOidcClientSecret()
+    const envMap = readLocalEnv()
+    if (!reconfigure) {
+      const saved = configFromEnvMap(envMap)
       if (saved) {
         process.stdout.write(
           `Found saved setup in .env.local (${saved.webBase ?? "custom"}` +
@@ -433,10 +368,23 @@ async function runQuickstart(): Promise<void> {
     tunnelProcess = remoteOrigin.tunnelProcess
     const publicOrigin = remoteOrigin.publicOrigin
 
+    const connectionEnv = {
+      RC_CONNECT_CODE: resolved.connectCode,
+      RC_API_BASE: undefined,
+      RC_WEB_BASE: undefined,
+      RC_API_KEY: undefined,
+      RC_ORG_KEY: undefined,
+      RC_INVITE_URL: undefined,
+      PUBLIC_ORIGIN: publicOrigin && !isEphemeralTunnelOrigin(publicOrigin) ? publicOrigin : undefined,
+      PARTNER_OIDC_CLIENT_SECRET: clientSecret,
+    }
+    writeLocalEnv({ ...envMap, ...connectionEnv })
+    process.stdout.write("Saved connection settings to .env.local\n")
+
     const childEnv: Record<string, string | undefined> = {
       ...process.env,
-      ...(resolved.connectCode ? { RC_CONNECT_CODE: resolved.connectCode } : {}),
-      ...(publicOrigin ? { PUBLIC_ORIGIN: publicOrigin } : {}),
+      ...connectionEnv,
+      PUBLIC_ORIGIN: publicOrigin,
     }
 
     process.stdout.write("\nStarting partner backend (:4301) and Vite frontend (:4300)...\n")
