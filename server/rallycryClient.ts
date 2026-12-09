@@ -113,26 +113,13 @@ export class RallyCryPartnerClient {
     return readApiResponse<DeveloperMeResponse>(res)
   }
 
-  async getAppConnection(): Promise<DeveloperAppConnectionResponse> {
-    const res = await this.fetchImpl(`${this.apiBase}/developer/v1/app-connection`, {
-      headers: this.headers(),
-    })
-    return readApiResponse<DeveloperAppConnectionResponse>(res)
-  }
-
-  async updateAppConnection(payload: {
-    embedOrigins?: string[]
-    replaceIssuer?: boolean
-    ssoProvider?: {
-      label: string
-      issuerUrl: string
-      clientId: string
-      clientSecret?: string
-      enabled?: boolean
-      tokenAuthMethod?: "CLIENT_SECRET_BASIC" | "CLIENT_SECRET_POST"
-    } | null
+  async registerLauncher(payload: {
+    origin: string
+    label: string
+    clientId: string
+    clientSecret: string
   }): Promise<DeveloperAppConnectionResponse> {
-    const res = await this.fetchImpl(`${this.apiBase}/developer/v1/app-connection`, {
+    const res = await this.fetchImpl(`${this.apiBase}/developer/v1/app-connection/launcher`, {
       method: "PUT",
       headers: this.headers({ "content-type": "application/json" }),
       body: JSON.stringify(payload),
