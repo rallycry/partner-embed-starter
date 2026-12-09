@@ -719,6 +719,10 @@ button {
   margin: 0 auto;
 }
 
+.embed-view[hidden] {
+  display: none;
+}
+
 .embed-header {
   display: flex;
   flex-shrink: 0;
