@@ -25,7 +25,7 @@ This repository is a working host reference application wired to a live Rally Cr
 3. Try the three core flows once the starter opens:
    - **Browse and open a competition**: select any tournament card in your native discovery grid to load the chromeless Rally Cry embed.
    - **Theme it live**: open the **Inspector** drawer (top right) and switch presets or colors to restyle the iframe over `postMessage` without reloading.
-   - **Link an account with zero PII**: click **Sign in with Partner SSO** to test Tier-1 opaque `sub` linking (`{"sub":"partner_usr_01"}`) and inspect the signed RS256 ID token.
+   - **Link an account with zero PII**: click **Sign in with Partner SSO** to link a player by opaque `sub` alone. Each approval creates a fresh `demo-…` subject, and the **Inspector** shows the opaque Rally Cry `uid` the iframe reports back.
 
 ### What is real vs. what stands in for your app
 
@@ -76,14 +76,14 @@ If your setup payload included a Rally Cry invite URL, **Open sandbox org invite
 
 - Clicking **Competitions** fetches `GET /api/competitions`, backed by `GET /developer/v1/competitions?includeLinked=true&excludeStates=CONCLUDED&limit=50`.
 - Results combine competitions run by your organization with active listed competitions across your linked partner leagues.
-- Use the search box (`q`) and organization filter chips (`organizationKey`) to see how you can slice the feed natively inside your own UI before opening an embed.
+- Use the search box (`q`) and the **Organizations** list in the left sidebar (`organizationKey`) to slice the feed on the server, and the game pills to narrow it in the browser, before opening an embed.
 
 ### 3. Chromeless embed & live `postMessage` theming
 
 Select any tournament card to open `CompetitionEmbedFrame`:
 
 - The iframe loads `<webBase>/<orgKey>/competition/<id>?noLayout=1&embed=1&...`, hiding Rally Cry's navigation bars so the competition sits flush inside your container.
-- Open **Inspector -> Theme & branding** to switch presets (`Esports Venue Dark`, `Scholastic Crimson`, `Circuit Gold`, `Daylight Portal`) or customize **Mode**, **Primary hex**, **Background hex**, and **Radius (0–24px)**.
+- Open **Inspector -> Theme & branding** to switch presets (`Venue Circuit`, `Scholastic Crimson`, `Circuit Gold`, `Daylight Portal`) or customize **Mode**, **Font family**, the **Primary**, **Secondary**, **Canvas**, **Panels** and **Main actions** colors, **Radius** (0–24px) and **Glass opacity**.
 - Every tweak sends a `rc:embed:theme` payload into the iframe over `postMessage` without reloading the page.
 - **Embed snippet** generates copy-pasteable `<iframe>` + `postMessage` code matching your current settings, and **Bridge traffic** shows every live message exchanged between host and iframe.
 
@@ -94,7 +94,7 @@ Select any tournament card to open `CompetitionEmbedFrame`:
 3. Select **Allow and sign in**. The provider issues a new opaque subject and generates only the profile fields you selected. The live Rally Cry iframe resumes with a newly provisioned test player.
 4. Select **End session** before handing off a shared station. Start sign-in again to try another clean player.
 
-Use the ggCircuit organization filter on Dev to see the sandbox competitions with open registration. The starter uses fictional profile data. Automatic app connection requests only an opaque ID. To exercise the optional checkboxes on Dev, a Rally Cry workspace administrator with root access can enable **Allow Opaque Subject** and add only `partner.example` to the sandbox provider’s allowed email domains in **Organization SSO** after registering the issuer. Repeat the setup after replacing the issuer. A real partner integration should return a stable opaque subject for each authenticated player.
+Select ggCircuit under **Organizations** on Dev to see the sandbox competitions with open registration. The starter uses fictional profile data. Automatic app connection requests only an opaque ID. To exercise the optional checkboxes on Dev, a Rally Cry workspace administrator with root access can enable **Allow Opaque Subject** and add only `partner.example` to the sandbox provider’s allowed email domains in **Organization SSO** after registering the issuer. Repeat the setup after replacing the issuer. A real partner integration should return a stable opaque subject for each authenticated player.
 ---
 
 ## Integrating into your application
@@ -159,6 +159,8 @@ Supported URL parameters: `noLayout=1&embed=1` (required), `mode` (`dark` | `lig
 Always check both `event.origin === new URL(webBase).origin` and `event.source === iframe.contentWindow` before handling messages (`src/components/CompetitionEmbedFrame.tsx`).
 
 Add `fitContent=1` when the host owns scrolling. Size the iframe to its reported content height and send the distance from the iframe’s top and bottom to the visible portion of the host’s scroll container. The embed uses those insets to place dialogs on screen.
+
+Set the iframe element’s CSS `color-scheme` to the same light or dark mode sent in the theme. This lets the host background show through instead of the browser painting a default iframe canvas.
 
 **Host -> Embed (`iframe.contentWindow.postMessage`)**
 
@@ -234,7 +236,7 @@ Always open the starter via `http://localhost:4300` or an `https://` origin rath
 | `src/components/CompetitionDiscovery.tsx` | Custom competition grid with search and linked-org filtering |
 | `src/components/CompetitionEmbedFrame.tsx` | `?noLayout=1&embed=1` iframe host, origin/source-verified `postMessage` handler, SSO & reset actions |
 | `src/components/InspectorDrawer.tsx` | Theme presets and controls, iframe session status, embed snippet, live message log |
-| `src/shared/presets.ts` | Four theme presets (`PARTNER_PRESETS`) and four personas (`PARTNER_PERSONAS`) |
+| `src/shared/presets.ts` | Four theme presets (`PARTNER_PRESETS`) |
 | `tests/demo.test.ts` | Unit and integration tests covering codecs, OIDC consent, connection registration, and quickstart helpers |
 
 ### Environment variables
@@ -249,6 +251,7 @@ Always open the starter via `http://localhost:4300` or an `https://` origin rath
 | `PARTNER_OIDC_CLIENT_ID` | `partner-demo-client` | OIDC client ID registered with Rally Cry and expected by `/partner-oauth` |
 | `PARTNER_OIDC_CLIENT_SECRET` | Random 24-byte `base64url` per boot | OIDC client secret registered via `PUT /developer/v1/app-connection` |
 | `PARTNER_SSO_LABEL` | `Partner SSO` | Label displayed for your sign-in provider |
+| `PARTNER_OIDC_REDIRECT_URI` | Registered callback | Rally Cry callback to accept when the API key cannot register the provider |
 
 ### Scripts
 
