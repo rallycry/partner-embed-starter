@@ -83,7 +83,7 @@ If your setup payload included a Rally Cry invite URL, **Open sandbox org invite
 Select any tournament card to open `CompetitionEmbedFrame`:
 
 - The iframe loads `<webBase>/<orgKey>/competition/<id>?noLayout=1&embed=1&...`, hiding Rally Cry's navigation bars so the competition sits flush inside your container.
-- Open **Inspector -> Theme & branding** to switch presets (`Venue Circuit`, `Scholastic Crimson`, `Circuit Gold`, `Daylight Portal`) or customize **Mode**, **Font family**, the **Primary**, **Secondary**, **Canvas**, **Panels** and **Main actions** colors, **Radius** (0–24px) and **Glass opacity**.
+- The demo opens with the **ggLeap Demo** preset. Open **Inspector -> Theme & branding** to switch to another preset or customize **Mode**, **Font family**, the **Primary**, **Secondary**, **Canvas**, **Panels** and **Main actions** colors, **Radius** (0–24px) and **Glass opacity**.
 - Every tweak sends a `rc:embed:theme` payload into the iframe over `postMessage` without reloading the page.
 - **Embed snippet** generates copy-pasteable `<iframe>` + `postMessage` code matching your current settings, and **Bridge traffic** shows every live message exchanged between host and iframe.
 
@@ -236,7 +236,7 @@ Always open the starter via `http://localhost:4300` or an `https://` origin rath
 | `src/components/CompetitionDiscovery.tsx` | Custom competition grid with search and linked-org filtering |
 | `src/components/CompetitionEmbedFrame.tsx` | `?noLayout=1&embed=1` iframe host, origin/source-verified `postMessage` handler, SSO & reset actions |
 | `src/components/InspectorDrawer.tsx` | Theme presets and controls, iframe session status, embed snippet, live message log |
-| `src/shared/presets.ts` | Four theme presets (`PARTNER_PRESETS`) |
+| `src/shared/presets.ts` | Launcher and embed theme presets (`PARTNER_PRESETS`) |
 | `tests/demo.test.ts` | Unit and integration tests covering codecs, OIDC consent, connection registration, and quickstart helpers |
 
 ### Environment variables
