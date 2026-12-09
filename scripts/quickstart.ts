@@ -455,6 +455,10 @@ async function runQuickstart(): Promise<void> {
       }
       backend.on("exit", onExit)
       frontend.on("exit", onExit)
+      if (tunnelProcess) {
+        tunnelProcess.once("exit", onExit)
+        if (tunnelProcess.exitCode !== null || tunnelProcess.signalCode !== null) onExit()
+      }
     })
   } finally {
     tunnelProcess?.kill("SIGTERM")

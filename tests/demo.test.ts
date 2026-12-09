@@ -13,7 +13,7 @@ import {
 } from "../scripts/quickstart"
 import { ensureOidcClientSecret, formatEnvFile, parseEnvFile } from "../server/localEnv"
 import { isLocalConnectionRequest } from "../server/localConnection"
-import { createStarterServer, mergeEmbedOrigins } from "../server/index"
+import { createStarterServer } from "../server/index"
 import { extractTryCloudflareUrl, isEphemeralTunnelOrigin } from "../server/tunnel"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -25,7 +25,7 @@ import { decodeConnectionCode, type FetchLike } from "../server/rallycryClient"
 
 const testDirectory = mkdtempSync(join(tmpdir(), "partner-starter-"))
 const originalSecret = process.env.PARTNER_OIDC_CLIENT_SECRET
-process.env.PARTNER_OIDC_CLIENT_SECRET = "test-only-oidc-secret"
+process.env.PARTNER_OIDC_CLIENT_SECRET = "test-only-oidc-client-secret"
 afterAll(() => {
   if (originalSecret === undefined) delete process.env.PARTNER_OIDC_CLIENT_SECRET
   else process.env.PARTNER_OIDC_CLIENT_SECRET = originalSecret
@@ -81,19 +81,10 @@ describe("Starter server real API integration", () => {
           { status: 200 },
         )
       }
-      if (url === "https://api.rallycry.test/developer/v1/app-connection" && method === "GET") {
-        return Response.json({
-          organizationId: 10, organizationKey: "partner-sandbox", organizationName: "Partner Sandbox",
-          embedOrigins: [], ssoProvider: null,
-        })
-      }
-      if (url === "https://api.rallycry.test/developer/v1/app-connection" && method === "PUT") {
+      if (url === "https://api.rallycry.test/developer/v1/app-connection/launcher" && method === "PUT") {
         return new Response(
           JSON.stringify({
-            organizationId: 10,
-            organizationKey: "partner-sandbox",
-            organizationName: "Partner Sandbox",
-            embedOrigins: ["http://localhost:4300"],
+            origin: "http://localhost:4300",
             ssoProvider: {
               id: 3,
               label: "Partner SSO",
@@ -130,7 +121,7 @@ describe("Starter server real API integration", () => {
       return new Response("Not found", { status: 404 })
     }
 
-    const app = createStarterServer({ issuerOrigin: "http://localhost:4300", fetchImpl: stubFetch, registrationStatePath: join(testDirectory, "integration.json") })
+    const app = createStarterServer({ issuerOrigin: "http://localhost:4300", fetchImpl: stubFetch })
     const connectCode = `rc_connect_${Buffer.from(
       JSON.stringify({
         v: 1,
@@ -158,7 +149,14 @@ describe("Starter server real API integration", () => {
     expect(status.orgKey).toBe("partner-sandbox")
     expect(status.embedOrigins).toEqual(["http://localhost:4300"])
     expect(status.ssoProvider.allowOpaqueSubject).toBe(true)
-    expect(calls.some((c) => c.method === "PUT" && c.url.endsWith("/app-connection"))).toBe(true)
+    expect(calls.filter((c) => c.method === "PUT")).toMatchObject([{
+      url: "https://api.rallycry.test/developer/v1/app-connection/launcher",
+      body: {
+        origin: "http://localhost:4300",
+        clientId: getOidcRuntimeState().clientId,
+        clientSecret: getOidcRuntimeState().clientSecret,
+      },
+    }])
 
     const statusRes = await fetch(new URL("/api/connection", server.url))
     expect(statusRes.headers.has("access-control-allow-origin")).toBe(false)
@@ -242,92 +240,94 @@ describe("Starter server real API integration", () => {
     expect(new URL(denied.headers.get("location")!).searchParams.get("error")).toBe("access_denied")
   })
 
-  it("persists a registration fingerprint, updates only changed settings, and replaces ephemeral issuers explicitly", async () => {
-    const statePath = join(testDirectory, "registration.json")
-    const puts: Record<string, unknown>[] = []
-    let embedOrigins: string[] = []
-    let ssoProvider: import("../src/shared/types").AppConnectionSsoStatus | null = null
-    let remoteClientId: string | undefined
+  it("registers independent checkouts of the same setup code with separate launcher secrets", async () => {
+    const requests: { token: string | null; origin: string; clientSecret: string }[] = []
+    const organization = { organizationId: 10, organizationKey: "partner-sandbox", organizationName: "Sandbox" }
     const fetchImpl: FetchLike = async (input, init) => {
       const url = String(input)
-      const organization = { organizationId: 10, organizationKey: "partner-sandbox", organizationName: "Sandbox" }
       if (url.endsWith("/me")) {
-        return Response.json({ ...organization, scopes: ["app_connection:write"], embedOrigins, linkedOrganizations: [] })
+        return Response.json({ ...organization, scopes: ["app_connection:write"], embedOrigins: [], linkedOrganizations: [] })
       }
-      if (!url.endsWith("/app-connection")) throw new Error("Unexpected API call")
-      if (init?.method === "PUT") {
-        const body = JSON.parse(String(init.body))
-        puts.push(body)
-        if (body.ssoProvider && ssoProvider && body.ssoProvider.issuerUrl !== ssoProvider.issuerUrl && !body.replaceIssuer) {
-          return Response.json({ error: { code: "issuer_change_orphans_players", message: "Issuer change would orphan players." } }, { status: 409 })
-        }
-        if (body.embedOrigins) embedOrigins = body.embedOrigins
-        if (body.ssoProvider) {
-          const { clientSecret, ...provider } = body.ssoProvider
-          ssoProvider = { ...provider, id: 3, hasClientSecret: Boolean(clientSecret), allowOpaqueSubject: true, redirectUri: "https://auth.example/callback" }
-          remoteClientId = undefined
-        }
-      }
-      return Response.json({ ...organization, embedOrigins, ssoProvider: ssoProvider && remoteClientId ? { ...ssoProvider, clientId: remoteClientId } : ssoProvider })
+      expect(url).toEndWith("/app-connection/launcher")
+      expect(init?.method).toBe("PUT")
+      const { origin, clientSecret, clientId, label } = JSON.parse(String(init?.body))
+      requests.push({ token: new Headers(init?.headers).get("authorization"), origin, clientSecret })
+      return Response.json({
+        origin,
+        ssoProvider: { issuerUrl: origin + "/partner-oauth", clientId, label, hasClientSecret: true },
+      })
     }
-    const connect = async (publicOrigin: string, registrationStatePath = statePath) => {
-      const app = createStarterServer({ fetchImpl, registrationStatePath })
+    const connectionCode = encodeConnectionCode({
+      apiBase: "https://api.example", webBase: "https://web.example", apiKey: "rck_shared_test",
+    })
+    const connect = async (publicOrigin: string) => {
+      const app = createStarterServer({ fetchImpl })
       using server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch })
       const res = await fetch(new URL("/api/connection", server.url), {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ apiBase: "https://api.example", webBase: "https://web.example", apiKey: "rck_test", publicOrigin }),
+        body: JSON.stringify({ connectionCode, publicOrigin }),
       })
       expect(res.status).toBe(200)
-      return await res.json()
+      expect(await res.json()).toMatchObject({
+        registrationError: null,
+        embedOrigins: [publicOrigin],
+        ssoProvider: { issuerUrl: publicOrigin + "/partner-oauth" },
+      })
     }
     const first = "https://first.trycloudflare.com"
     const second = "https://second.trycloudflare.com"
-    expect((await connect(first)).registrationError).toBeNull()
-    expect(puts).toHaveLength(1)
-    expect(puts[0]).not.toHaveProperty("replaceIssuer")
-    expect(readFileSync(statePath, "utf8")).not.toContain(getOidcRuntimeState().clientSecret)
-    expect((await connect(first)).registrationError).toBeNull()
-    expect(puts).toHaveLength(1)
-
-    embedOrigins = []
-    expect((await connect(first)).registrationError).toBeNull()
-    expect(puts[1]).toEqual({ embedOrigins: [first] })
-
+    const rotated = "https://rotated.trycloudflare.com"
+    const firstSecret = "first-checkout-private-oidc-secret"
+    const secondSecret = "second-checkout-private-oidc-secret"
     const previousSecret = process.env.PARTNER_OIDC_CLIENT_SECRET
     try {
-      process.env.PARTNER_OIDC_CLIENT_SECRET = "changed-test-secret"
-      expect((await connect(first)).registrationError).toBeNull()
-      expect(puts[2]).toMatchObject({ ssoProvider: { clientSecret: "changed-test-secret" } })
-      expect((await connect(first)).registrationError).toBeNull()
-      expect(puts).toHaveLength(3)
-      expect((await connect(second)).registrationError).toBeNull()
-      expect(puts[3]).toMatchObject({ replaceIssuer: true, ssoProvider: { issuerUrl: `${second}/partner-oauth` } })
-      const rejected = await connect("https://portal.example")
-      expect(rejected.registrationError).toContain("issuer_change_orphans_players")
-      expect(puts).toHaveLength(5)
-      expect(puts[4]).not.toHaveProperty("replaceIssuer")
-      expect((await connect(second)).registrationError).toBeNull()
-      expect(puts).toHaveLength(5)
-      remoteClientId = "another-client"
-      expect((await connect(second)).registrationError).toBeNull()
-      expect(puts).toHaveLength(6)
-      expect(puts[5]).toMatchObject({ ssoProvider: { clientId: getOidcRuntimeState().clientId } })
-      expect(puts[5]).not.toHaveProperty("replaceIssuer")
-
-      const borrowedOrigin = "https://new-checkout.trycloudflare.com"
-      const freshState = join(testDirectory, "new-checkout-registration.json")
-      expect(await connect(borrowedOrigin, freshState)).toMatchObject({
-        registrationError: null,
-        embedOrigins: [second, borrowedOrigin],
-        ssoProvider: { issuerUrl: `${second}/partner-oauth` },
-      })
-      expect(puts).toHaveLength(7)
-      expect(puts[6]).toEqual({ embedOrigins: [second, borrowedOrigin] })
-      expect((await connect(borrowedOrigin, freshState)).registrationError).toBeNull()
-      expect(puts).toHaveLength(7)
+      process.env.PARTNER_OIDC_CLIENT_SECRET = firstSecret
+      await connect(first)
+      process.env.PARTNER_OIDC_CLIENT_SECRET = secondSecret
+      await connect(second)
+      process.env.PARTNER_OIDC_CLIENT_SECRET = firstSecret
+      await connect(rotated)
+      expect(requests).toEqual([
+        { token: "Bearer rck_shared_test", origin: first, clientSecret: firstSecret },
+        { token: "Bearer rck_shared_test", origin: second, clientSecret: secondSecret },
+        { token: "Bearer rck_shared_test", origin: rotated, clientSecret: firstSecret },
+      ])
     } finally {
       process.env.PARTNER_OIDC_CLIENT_SECRET = previousSecret
     }
+  })
+
+  it("renews the launcher while connected and stops when disconnected", async () => {
+    const registrations: { origin: string; clientSecret: string }[] = []
+    const { promise: renewed, resolve: signalRenewal } = Promise.withResolvers<void>()
+    const fetchImpl: FetchLike = async (input, init) => {
+      if (String(input).endsWith("/me")) {
+        return Response.json({
+          organizationKey: "ggcircuit", scopes: ["app_connection:write"], embedOrigins: [], linkedOrganizations: [],
+        })
+      }
+      const { origin, clientSecret } = JSON.parse(String(init?.body))
+      registrations.push({ origin, clientSecret })
+      if (registrations.length === 2) signalRenewal()
+      return Response.json({ origin, ssoProvider: { issuerUrl: origin + "/partner-oauth" } })
+    }
+    const app = createStarterServer({ fetchImpl, launcherRenewalMs: 20 })
+    using server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch })
+    const connectionUrl = new URL("/api/connection", server.url)
+    const origin = "https://renewing.trycloudflare.com"
+    const connected = await fetch(connectionUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ apiBase: "https://api.example", webBase: "https://web.example", apiKey: "rck_shared_test", publicOrigin: origin }),
+    })
+    expect(connected.status).toBe(200)
+    await renewed
+    await fetch(connectionUrl, { method: "DELETE" })
+    const count = registrations.length
+    expect(count).toBeGreaterThanOrEqual(2)
+    expect(registrations).toEqual(Array(count).fill({ origin, clientSecret: getOidcRuntimeState().clientSecret }))
+    await Bun.sleep(45)
+    expect(registrations).toHaveLength(count)
   })
 
   it("allows only direct loopback connection changes", async () => {
@@ -469,7 +469,7 @@ describe("Quickstart CLI helpers", () => {
     ])
   })
 
-  it("extracts trycloudflare tunnel URLs, detects ephemeral origins, and caps merged embedOrigins", () => {
+  it("extracts trycloudflare tunnel URLs and detects ephemeral origins", () => {
     expect(
       extractTryCloudflareUrl(
         "2026-12-08T19:00:00Z INF +--- https://Example-Slug-123.trycloudflare.com ---+",
@@ -480,28 +480,6 @@ describe("Quickstart CLI helpers", () => {
     expect(isEphemeralTunnelOrigin("https://abc.trycloudflare.com")).toBe(true)
     expect(isEphemeralTunnelOrigin("https://demo.ngrok-free.app")).toBe(true)
     expect(isEphemeralTunnelOrigin("https://portal.partner.example")).toBe(false)
-
-    const merged = mergeEmbedOrigins(
-      [
-        "https://portal.partner.example",
-        "https://old-1.trycloudflare.com",
-        "https://old-2.trycloudflare.com",
-        "https://app-1.partner.example",
-        "https://app-2.partner.example",
-        "https://app-3.partner.example",
-        "https://app-4.partner.example",
-        "https://app-5.partner.example",
-        "https://app-6.partner.example",
-        "https://app-7.partner.example",
-        "https://app-8.partner.example",
-        "https://app-9.partner.example",
-      ],
-      "https://new-tunnel.trycloudflare.com",
-    )
-    expect(merged.length).toBe(10)
-    expect(merged).not.toContain("https://old-1.trycloudflare.com")
-    expect(merged).not.toContain("https://old-2.trycloudflare.com")
-    expect(merged[merged.length - 1]).toBe("https://new-tunnel.trycloudflare.com")
 
     expect(isAllowedEmbedOrigin("https://dev.rallycry.gg", "https://dev.rallycry.gg")).toBe(true)
     expect(isAllowedEmbedOrigin("https://ecac.dev.rallycry.gg", "https://dev.rallycry.gg")).toBe(true)

@@ -14,7 +14,7 @@ This repository is a working host reference application wired to a live Rally Cr
    ./quickstart
    ```
 
-   Quickstart reuses Bun and cloudflared when they're already on your `PATH`. On first run it downloads any missing tools from their official releases, verifies the downloads, and keeps them in `.quickstart/` inside the checkout. It uses `curl`, `unzip`, and `tar` from your shell. If you already have the tools, `bun run quickstart` also starts the wizard directly.
+   Quickstart reuses Bun and cloudflared when they're already on your `PATH`. On first run it downloads any missing tools from their official releases, verifies the downloads, and keeps them in `.quickstart/` inside the checkout. It uses `curl` and the platform's archive utilities. If you already have the tools, `bun run quickstart` also starts the wizard directly.
 
 2. Paste the `rc_connect_...` setup code from your Rally Cry contact and accept the HTTPS tunnel prompt for hosted Rally Cry. The wizard saves your connection in `.env.local` and opens the launcher. You can also choose **Rally Cry Dev** or **Local Rally Cry** and use a Developer API key directly.
 
@@ -66,8 +66,7 @@ If you ran `./quickstart` with an `rc_connect_...` code or saved credentials, th
 Connecting uses these calls from `server/index.ts` with your API key:
 
 1. `GET /developer/v1/me` verifies the key and returns your organization key, granted scopes, current `embedOrigins`, and any `linkedOrganizations` connected via private organization affiliation tags.
-2. When the key includes `app_connection:write`, `GET /developer/v1/app-connection` reads the existing embed origins and OIDC provider.
-3. When settings differ, `PUT /developer/v1/app-connection` adds your host origin to `embedOrigins`, allowing it to frame Rally Cry. A new Developer API key starts with its own connection. The starter registers its local `/partner-oauth` provider on the same HTTPS tunnel as the launcher. The starter keeps a local hash of its registration so it can rotate its temporary tunnel on a later run. Give each developer their own key so each checkout can run independently.
+2. When the key includes `app_connection:write`, `PUT /developer/v1/app-connection/launcher` registers the exact origin for this checkout and its local `/partner-oauth` provider. One setup code supports up to ten active checkouts. The starter renews its registration while running, and abandoned endpoints expire after 30 minutes. Each checkout keeps its own OIDC client secret in `.env.local`, so restarting one launcher with a new tunnel only replaces that checkout's endpoint.
 
 Only direct loopback clients can connect or disconnect via `POST/DELETE /api/connection`. Forwarded requests (including cloudflared and ngrok), LAN clients, and cross-origin browser requests are refused with 403. The frontend and API use the same origin (Vite proxies the API in development); the server does not enable cross-origin access. `GET /api/connection` reports connection status without the API key or OIDC client secret.
 
@@ -236,10 +235,9 @@ Always open the starter via `http://localhost:4300` or an `https://` origin rath
 | --- | --- |
 | `scripts/quickstart.ts` | Interactive setup wizard (`bun run quickstart`), `.env.local` writer, dev process launcher, browser opener |
 | `server/index.ts` | Hono API server (`/api/connection`, `/api/competitions`) and static `dist/` host in production |
-| `server/rallycryClient.ts` | `rc_connect_` encoder/decoder and typed client for `/developer/v1/me`, `/app-connection`, `/competitions` |
+| `server/rallycryClient.ts` | `rc_connect_` decoder and typed client for `/developer/v1/me`, `/app-connection/launcher`, `/competitions` |
 | `server/localConnection.ts` | Shared loopback-only connection mutation policy |
 | `server/localEnv.ts` | Persists local setup and OIDC client secret |
-| `server/registrationState.ts` | Stores local registration fingerprints in ignored `.oidc-registration.json` |
 | `server/tunnel.ts` | Detects ephemeral tunnel origins and extracts cloudflared URLs |
 | `server/oidc.ts` | Self-contained RS256 OIDC + `S256` PKCE provider mounted at `/partner-oauth` |
 | `src/App.tsx` | Responsive starter shell, connection bar, preset/sidebar wiring |
@@ -259,7 +257,7 @@ Always open the starter via `http://localhost:4300` or an `https://` origin rath
 | `RC_CONNECT_CODE` | unset | Pasteable `rc_connect_...` payload applied automatically at startup |
 | `RC_API_BASE` / `RC_WEB_BASE` / `RC_API_KEY` | unset | Alternative startup credentials when not passing `RC_CONNECT_CODE` (optional `RC_ORG_KEY`, `RC_INVITE_URL`) |
 | `PARTNER_OIDC_CLIENT_ID` | `partner-demo-client` | OIDC client ID registered with Rally Cry and expected by `/partner-oauth` |
-| `PARTNER_OIDC_CLIENT_SECRET` | Random 24-byte `base64url` generated once and persisted in `.env.local` | OIDC client secret registered via `PUT /developer/v1/app-connection` |
+| `PARTNER_OIDC_CLIENT_SECRET` | Random 24-byte `base64url` generated once and persisted in `.env.local` | Checkout's private OIDC client secret registered via `PUT /developer/v1/app-connection/launcher` |
 | `PARTNER_SSO_LABEL` | `Partner SSO` | Label displayed for your sign-in provider |
 | `PARTNER_OIDC_REDIRECT_URI` | Registered callback | Rally Cry callback to accept when the API key cannot register the provider |
 
