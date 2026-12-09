@@ -40,7 +40,14 @@ prepare_tool() (
   fi
 
   case "$url" in
-    *.zip) unzip -p "$temp/release" "$member" > "$temp/$executable" ;;
+    *.zip)
+      if [[ $system == windows ]]; then
+        windows_directory=$(cygpath "${SYSTEMROOT:-${SystemRoot:-C:\\Windows}}")
+        "$windows_directory/System32/tar.exe" -xOf "$temp/release" "$member" > "$temp/$executable"
+      else
+        unzip -p "$temp/release" "$member" > "$temp/$executable"
+      fi
+      ;;
     *.tgz) tar -xOzf "$temp/release" "$member" > "$temp/$executable" ;;
     *) mv -- "$temp/release" "$temp/$executable" ;;
   esac

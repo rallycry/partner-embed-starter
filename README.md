@@ -14,7 +14,7 @@ This repository is a working host reference application wired to a live Rally Cr
    ./quickstart
    ```
 
-   Quickstart reuses Bun and cloudflared when they're already on your `PATH`. On first run it downloads any missing tools from their official releases, verifies the downloads, and keeps them in `.quickstart/` inside the checkout. It uses `curl`, `unzip`, and `tar` from your shell. If you already have the tools, `bun run quickstart` also starts the wizard directly.
+   Quickstart reuses Bun and cloudflared when they're already on your `PATH`. On first run it downloads any missing tools from their official releases, verifies the downloads, and keeps them in `.quickstart/` inside the checkout. It uses `curl` and the platform's archive utilities. If you already have the tools, `bun run quickstart` also starts the wizard directly.
 
 2. Paste the `rc_connect_...` setup code from your Rally Cry contact and accept the HTTPS tunnel prompt for hosted Rally Cry. The wizard saves your connection in `.env.local` and opens the launcher. You can also choose **Rally Cry Dev** or **Local Rally Cry** and use a Developer API key directly.
 
