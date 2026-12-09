@@ -17,6 +17,7 @@
     "RC_WEB_BASE": "https://dev.rallycry.gg",
     "RC_ORG_KEY": "ggcircuit"
   },
+  "triggers": { "crons": ["*/10 * * * *"] },
   "durable_objects": {
     "bindings": [{ "name": "DEMO", "class_name": "HostedDemo" }]
   },

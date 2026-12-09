@@ -90,6 +90,10 @@ export class HostedDemo extends DurableObject<Env> {
     return this.app.fetch(request)
   }
 
+  async renew() {
+    await this.ensureConnection()
+  }
+
   async alarm() {
     const { storage } = this.ctx
     storage.sql.exec("DELETE FROM oidc_records WHERE expires_at <= ?", Date.now())
@@ -172,8 +176,11 @@ export default {
     const url = new URL(request.url)
     if (url.origin !== env.PUBLIC_ORIGIN) return new Response(null, { status: 404 })
     if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/partner-oauth/")) {
-      return env.DEMO.getByName("ggcircuit").fetch(request)
+      return env.DEMO.getByName(env.RC_ORG_KEY).fetch(request)
     }
     return env.ASSETS.fetch(request)
+  },
+  async scheduled(_controller, env) {
+    await env.DEMO.getByName(env.RC_ORG_KEY).renew()
   },
 } satisfies ExportedHandler<Env>

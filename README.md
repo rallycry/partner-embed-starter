@@ -198,7 +198,7 @@ Set the iframe element’s CSS `color-scheme` to the same light or dark mode sen
 
 ## Hosted ggCircuit deployment
 
-The hosted demo uses `wrangler.jsonc` and `server/hosted.ts`, with the same React app and consent flow as Quickstart. It uses its own scoped ggCircuit Dev API key and renews its launcher registration on demand. The exact-host route takes precedence over the Rally Cry wildcard route, and the custom domain supplies DNS and TLS.
+The hosted demo uses `wrangler.jsonc` and `server/hosted.ts`, with the same React app and consent flow as Quickstart. It uses its own scoped ggCircuit Dev API key and renews its launcher registration on demand and every ten minutes. The exact-host route takes precedence over the Rally Cry wildcard route, and the custom domain supplies DNS and TLS.
 
 For an update, run `bun run build` and `wrangler deploy` with the Rally Cry Cloudflare account. Keep `RC_API_KEY`, `PARTNER_OIDC_CLIENT_SECRET`, and `PARTNER_OIDC_SIGNING_KEY` in Cloudflare Workers secrets. The signing key is an RS256 private JWK serialized as JSON.
 
