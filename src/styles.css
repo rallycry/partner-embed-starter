@@ -741,6 +741,7 @@ button {
   width: 100%;
   height: clamp(420px, 72dvh, 840px);
   border: 0;
+  border-radius: var(--radius);
 }
 
 .embed-frame-loading {
