@@ -65,6 +65,7 @@ function rgbaFromHex(hex: string, alpha: number, fallback: string): string {
 
 export function App() {
   const [connection, setConnection] = useState<ConnectionStatus>(INITIAL_STATUS)
+  const [connectionLoading, setConnectionLoading] = useState(true)
   const [connectCode, setConnectCode] = useState("")
   const [manualOpen, setManualOpen] = useState(false)
   const [manualApiBase, setManualApiBase] = useState("https://api.dev.rallycry.gg")
@@ -152,10 +153,15 @@ export function App() {
   }, [])
 
   const refreshConnection = useCallback(async () => {
-    const res = await fetch("/api/connection")
-    if (!res.ok) return
-    const next = (await res.json()) as ConnectionStatus
-    setConnection(next)
+    try {
+      const res = await fetch("/api/connection")
+      if (!res.ok) throw new Error("The demo connection is unavailable. Reload to try again.")
+      setConnection(await res.json() as ConnectionStatus)
+    } catch {
+      setConnectError("The demo connection is unavailable. Reload to try again.")
+    } finally {
+      setConnectionLoading(false)
+    }
   }, [])
 
   useEffect(() => {
@@ -368,7 +374,7 @@ export function App() {
             <SlidersHorizontal size={14} className="hide-xs" />
           </button>
 
-          {connection.connected ? (
+          {connection.connected && !connection.hosted ? (
             <button
               type="button"
               className="circle-btn"
@@ -383,7 +389,7 @@ export function App() {
         </div>
       </header>
 
-      {!connection.connected ? (
+      {!connectionLoading && !connection.connected && !connection.hosted ? (
         <form className="connect-bar" onSubmit={(e) => void handleConnect(e)}>
           {!manualOpen ? (
             <div className="connect-row">

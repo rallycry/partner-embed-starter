@@ -4,6 +4,8 @@ Integrate live Rally Cry tournament discovery, chromeless competition views (`?n
 
 This repository is a working host reference application wired to a live Rally Cry backend. Nothing in the competition or auth path is stubbed: discovery queries Rally Cry's Developer API, each competition opens a live embedded Rally Cry page in an `<iframe>`, and sign-in runs a real OpenID Connect + PKCE (`S256`) handshake.
 
+Try the [hosted ggCircuit demo](https://ggcircuit-demo.rallycry.gg/) in your browser. It opens directly to the ggCircuit test org on Rally Cry Dev and creates a synthetic player when you sign in.
+
 ## Quickstart in 60 seconds
 
 1. Clone the starter and run the guided setup from your terminal on macOS or Linux, or from Git Bash on Windows x64.
@@ -193,6 +195,12 @@ Set the iframe element’s CSS `color-scheme` to the same light or dark mode sen
 5. **Seamless SSO without a second login prompt**: `server/oidc.ts` shows a consent screen so you can test independent scope choices. In your production IdP, if a player already has an active launcher or web session, `/authorize` can issue the `302` redirect with `?code=...&state=...` immediately without user interaction. When `rc:embed:ready` reports `authenticated: false`, you can trigger `rc:embed:auth:sso` automatically for logged-in users.
 
 ---
+
+## Hosted ggCircuit deployment
+
+The hosted demo uses `wrangler.jsonc` and `server/hosted.ts`, with the same React app and consent flow as Quickstart. It uses its own scoped ggCircuit Dev API key and renews its launcher registration on demand and every ten minutes. The exact-host route takes precedence over the Rally Cry wildcard route, and the custom domain supplies DNS and TLS.
+
+For an update, run `bun run build` and `wrangler deploy` with the Rally Cry Cloudflare account. Keep `RC_API_KEY`, `PARTNER_OIDC_CLIENT_SECRET`, and `PARTNER_OIDC_SIGNING_KEY` in Cloudflare Workers secrets. The signing key is an RS256 private JWK serialized as JSON.
 
 ## Hosted tunneling & local Rally Cry development
 
